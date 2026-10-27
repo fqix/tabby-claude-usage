@@ -25,6 +25,8 @@ export interface ClaudeUsageConfig {
     showMeters: boolean
     showResetTime: boolean
     showLastUpdated: boolean
+    /** What the last refresh item shows; clicking it in the bar switches between the two. */
+    lastUpdatedMode: 'ago' | 'countdown'
     /** Session usage chart in the details popover. */
     showSessionChart: boolean
     warnThreshold: number
@@ -61,6 +63,7 @@ export const DEFAULT_CONFIG: ClaudeUsageConfig = {
     showMeters: true,
     showResetTime: true,
     showLastUpdated: true,
+    lastUpdatedMode: 'ago',
     showSessionChart: true,
     warnThreshold: 70,
     criticalThreshold: 90,

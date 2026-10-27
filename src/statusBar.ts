@@ -38,6 +38,8 @@ app-root:has(> #claude-usage-bar:not([hidden])) > .window { height: auto !import
 #claude-usage-bar .cu-reset { opacity: .55; }
 #claude-usage-bar .cu-muted { opacity: .5; }
 #claude-usage-bar .cu-err { color: #e5534b; }
+#claude-usage-bar .cu-status { cursor: pointer; border-radius: 3px; padding: 0 3px; margin: 0 -3px; }
+#claude-usage-bar .cu-status:hover { background: rgba(128,128,128,.25); }
 #claude-usage-pop {
     position: fixed; right: 8px; bottom: 28px; z-index: 1000; min-width: 280px; max-width: 360px;
     padding: 12px 14px; border-radius: 8px; font-size: 12px;
@@ -85,6 +87,15 @@ function fmtDuration (ms: number): string {
     const h = Math.floor(m / 60)
     if (h < 24) { return `${h}h${String(m % 60).padStart(2, '0')}m` }
     return `${Math.floor(h / 24)}d${h % 24}h`
+}
+
+/** Countdown clock, e.g. 4:05 or 1:04:05. */
+function fmtClock (ms: number): string {
+    const s = Math.max(0, Math.ceil(ms / 1000))
+    const h = Math.floor(s / 3600)
+    const mm = String(Math.floor(s / 60) % 60)
+    const ss = String(s % 60).padStart(2, '0')
+    return h ? `${h}:${mm.padStart(2, '0')}:${ss}` : `${mm}:${ss}`
 }
 
 function fmtAgo (date: Date): string {
@@ -188,7 +199,11 @@ export class ClaudeUsageBar {
         this.bar.id = 'claude-usage-bar'
         this.bar.addEventListener('click', e => {
             e.stopPropagation()
-            if ((e.target as HTMLElement).closest('[data-action="switch"]')) {
+            if ((e.target as HTMLElement).closest('[data-action="status"]')) {
+                const cfg = this.cfg
+                this.setConfig({ lastUpdatedMode: cfg.lastUpdatedMode === 'countdown' ? 'ago' : 'countdown' })
+                this.render()
+            } else if ((e.target as HTMLElement).closest('[data-action="switch"]')) {
                 this.toggleMenu()
             } else {
                 this.toggleMenu(false)
@@ -227,6 +242,37 @@ export class ClaudeUsageBar {
 
         this.tick()
         setInterval(() => this.tick(), TICK_MS)
+        setInterval(() => this.updateCountdown(), 1000)
+    }
+
+    private intervalMs (cfg = this.cfg): number {
+        return Math.max(1, Number(cfg.refreshInterval) || DEFAULT_CONFIG.refreshInterval) * 60 * 1000
+    }
+
+    /** When `tick()` will next refresh this provider: the interval (or rate-limit backoff), or a window reset if sooner. */
+    private nextRefreshAt (p: UsageProvider, cfg = this.cfg): number {
+        const st = this.state(p)
+        let next = st.lastAttemptAt + this.intervalMs(cfg)
+        for (const w of st.usage?.windows ?? []) {
+            const due = w.resetsAt ? w.resetsAt.getTime() + RESET_GRACE_MS : Infinity
+            if (due > st.lastAttemptAt) {
+                next = Math.min(next, due)
+            }
+        }
+        return Math.max(next, st.backoffUntil)
+    }
+
+    /** Tick the countdown every second without re-rendering the bar; refresh as soon as it runs out. */
+    private updateCountdown (): void {
+        const el = this.bar?.querySelector<HTMLElement>('[data-countdown]')
+        const p = this.activeProvider()
+        if (!el || !p) { return }
+        const left = this.nextRefreshAt(p) - Date.now()
+        if (left <= 0) {
+            this.tick()
+        } else {
+            el.textContent = fmtClock(left)
+        }
     }
 
     /** Re-render (and fetch if newly enabled or the interval shrank) after a config change. */
@@ -238,7 +284,7 @@ export class ClaudeUsageBar {
 
     private tick (): void {
         const cfg = this.cfg
-        const intervalMs = Math.max(1, Number(cfg.refreshInterval) || DEFAULT_CONFIG.refreshInterval) * 60 * 1000
+        const intervalMs = this.intervalMs(cfg)
         const now = Date.now()
         for (const p of PROVIDERS) {
             const st = this.state(p)
@@ -434,7 +480,9 @@ export class ClaudeUsageBar {
         if (st.loading) {
             status = '<span class="cu-muted">refreshing…</span>'
         } else if (st.usage && cfg.showLastUpdated) {
-            status = `<span class="cu-muted">${fmtAgo(st.usage.fetchedAt)}</span>`
+            status = cfg.lastUpdatedMode === 'countdown'
+                ? `<span class="cu-muted cu-status" data-action="status" title="Next refresh — click to show the last refresh time">next <span data-countdown>${fmtClock(this.nextRefreshAt(p, cfg) - Date.now())}</span></span>`
+                : `<span class="cu-muted cu-status" data-action="status" title="Last refresh — click to show a countdown to the next one">${fmtAgo(st.usage.fetchedAt)}</span>`
         }
         // Status text sits on the outer side: after the items when left-aligned, before them when right-aligned.
         this.bar.innerHTML = (left ? [...main, status] : [status, ...main]).join('')

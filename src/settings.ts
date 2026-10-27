@@ -76,7 +76,7 @@ const SECTIONS: Section[] = [
             ['showExtraUsage', 'Extra usage / credits', 'Claude extra usage spend, Codex credits balance'],
             ['showMeters', 'Progress meters', ''],
             ['showResetTime', 'Time until reset', ''],
-            ['showLastUpdated', 'Last refresh time', ''],
+            ['showLastUpdated', 'Last refresh time', 'Click it in the bar to switch to a countdown to the next refresh'],
         ] as [keyof ClaudeUsageConfig, string, string][]).map(([key, title, description]): Field => ({
             key, type: 'toggle', title, description, dim: usesFormat,
         })),
