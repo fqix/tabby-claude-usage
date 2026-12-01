@@ -2,7 +2,7 @@
 
 A [Tabby](https://github.com/Eugeny/tabby) plugin that shows your **Claude** (Claude Code / claude.ai plan) and **Codex** (ChatGPT plan) usage limits in a status bar at the bottom of the window. Approach borrowed from [CodexBar](https://github.com/steipete/CodexBar)'s Claude and Codex providers.
 
-The status bar shows one provider at a time: click its label (e.g. `✳ Claude ▾`) to pick another provider, click anywhere else for details. The details include a chart of the current 5h session (from the samples taken at each refresh) with the projected pace until the reset.
+The status bar shows one provider at a time: click its label (e.g. `✳ Claude ▾`) to pick another provider, click anywhere else for details. The details include a chart of the current 5h session (from the samples taken at each refresh) with the projected pace until the reset, and, for Codex, the banked limit resets you can redeem (`available`, plus how many are `usable now` when that differs).
 
 ## Install
 

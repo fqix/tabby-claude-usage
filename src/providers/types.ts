@@ -33,12 +33,22 @@ export interface ExtraInfo {
     percent: number | null
 }
 
+/** Banked limit resets the user can redeem (Codex `rate_limit_reset_credits`). */
+export interface ResetCredits {
+    /** Resets held by the account. */
+    available: number
+    /** How many could be applied right now; null when not reported. */
+    usableNow: number | null
+}
+
 export interface ProviderUsage {
     session: UsageWindow | null
     weekly: UsageWindow | null
     /** All windows, including session and weekly, in display order. */
     windows: UsageWindow[]
     extra: ExtraInfo | null
+    /** Null when the provider does not report reset credits. */
+    resetCredits: ResetCredits | null
     plan: string | null
     credentialSource: string
     fetchedAt: Date

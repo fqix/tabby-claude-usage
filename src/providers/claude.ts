@@ -129,7 +129,7 @@ function toWindow (w: RawWindow | null | undefined, title: string, label: string
     return { title, label, percent: w.utilization, resetsAt: w.resets_at ? new Date(w.resets_at) : null }
 }
 
-export function normalizeClaude (raw: RawUsage): Pick<ProviderUsage, 'session' | 'weekly' | 'windows' | 'extra'> {
+export function normalizeClaude (raw: RawUsage): Pick<ProviderUsage, 'session' | 'weekly' | 'windows' | 'extra' | 'resetCredits'> {
     const session = toWindow(raw.five_hour, 'Session (5h)', '5h')
     const weekly = toWindow(raw.seven_day, 'Weekly (all models)', '7d')
     const windows = [
@@ -171,7 +171,7 @@ export function normalizeClaude (raw: RawUsage): Pick<ProviderUsage, 'session' |
         }
     }
 
-    return { session, weekly, windows, extra }
+    return { session, weekly, windows, extra, resetCredits: null }
 }
 
 async function fetchClaudeUsage (): Promise<ProviderUsage> {

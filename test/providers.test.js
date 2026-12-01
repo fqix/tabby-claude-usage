@@ -21,6 +21,7 @@ test('claude: session, weekly and model-scoped windows', () => {
     assert.deepEqual(u.windows.map(w => w.title), ['Session (5h)', 'Weekly (all models)', 'Weekly (Sonnet)', 'Weekly (Fable)'])
     assert.equal(u.windows[3].label, 'Fable')
     assert.equal(u.extra, null)
+    assert.equal(u.resetCredits, null)
 })
 
 test('claude: extra usage is reported in cents', () => {
@@ -75,4 +76,17 @@ test('codex: jwtExpiry reads the exp claim', () => {
     assert.equal(jwtExpiry(`h.${payload}.s`), 1792410635 * 1000)
     assert.equal(jwtExpiry('opaque-token'), null)
     assert.equal(jwtExpiry(`h.${Buffer.from('{"exp":"x"}').toString('base64url')}.s`), null)
+})
+
+test('codex: banked limit resets', () => {
+    const counts = (r) => normalizeCodex({ rate_limit_reset_credits: r }).resetCredits
+    assert.deepEqual(counts({ available_count: 2, applicable_available_count: 0 }), { available: 2, usableNow: 0 })
+    assert.deepEqual(counts({ available_count: 1 }), { available: 1, usableNow: null })
+    assert.deepEqual(counts({ available_count: 0, applicable_available_count: 0 }), { available: 0, usableNow: 0 })
+    assert.equal(counts(null), null)
+    assert.deepEqual(counts({ available_count: '3', applicable_available_count: '1' }), { available: 3, usableNow: 1 })
+    assert.equal(counts({ available_count: 'x' }), null)
+    assert.equal(counts({ available_count: '' }), null)
+    assert.equal(counts({ available_count: -1 }), null)
+    assert.equal(normalizeCodex({}).resetCredits, null)
 })

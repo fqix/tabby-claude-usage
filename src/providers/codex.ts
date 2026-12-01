@@ -7,7 +7,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { httpGet, retryAfterMs } from './http'
-import { ExtraInfo, ProviderUsage, UsageError, UsageProvider, UsageWindow } from './types'
+import { ExtraInfo, ProviderUsage, ResetCredits, UsageError, UsageProvider, UsageWindow } from './types'
 
 const DEFAULT_BASE_URL = 'https://chatgpt.com/backend-api'
 
@@ -26,6 +26,7 @@ interface RawUsage {
     rate_limit?: RawRateLimit | null
     additional_rate_limits?: { limit_name?: string | null, metered_feature?: string | null, rate_limit?: RawRateLimit | null }[] | null
     credits?: { has_credits?: boolean, unlimited?: boolean, balance?: number | string | null } | null
+    rate_limit_reset_credits?: { available_count?: number | string | null, applicable_available_count?: number | string | null } | null
 }
 
 function codexHome (): string {
@@ -109,7 +110,7 @@ function toWindow (w: RawWindow | null | undefined, title: string, label: string
     return { title, label, percent: w.used_percent, resetsAt: w.reset_at ? new Date(w.reset_at * 1000) : null }
 }
 
-export function normalizeCodex (raw: RawUsage): Pick<ProviderUsage, 'session' | 'weekly' | 'windows' | 'extra' | 'plan'> {
+export function normalizeCodex (raw: RawUsage): Pick<ProviderUsage, 'session' | 'weekly' | 'windows' | 'extra' | 'resetCredits' | 'plan'> {
     const primary = raw.rate_limit?.primary_window
     const secondary = raw.rate_limit?.secondary_window
     const session = toWindow(primary, `Session (${windowLabel(primary?.limit_window_seconds) || '5h'})`, windowLabel(primary?.limit_window_seconds) || '5h')
@@ -145,7 +146,19 @@ export function normalizeCodex (raw: RawUsage): Pick<ProviderUsage, 'session' | 
         }
     }
 
-    return { session, weekly, windows, extra, plan: raw.plan_type ?? null }
+    // Banked limit resets; `applicable_available_count` (undocumented) is how many would apply right now.
+    let resetCredits: ResetCredits | null = null
+    const r = raw.rate_limit_reset_credits
+    const count = (v: unknown): number | null => {
+        const n = typeof v === 'string' && v.trim() ? Number(v) : v
+        return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
+    }
+    const available = count(r?.available_count)
+    if (available !== null) {
+        resetCredits = { available, usableNow: count(r?.applicable_available_count) }
+    }
+
+    return { session, weekly, windows, extra, resetCredits, plan: raw.plan_type ?? null }
 }
 
 async function fetchCodexUsage (): Promise<ProviderUsage> {

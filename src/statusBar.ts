@@ -592,6 +592,12 @@ export class ClaudeUsageBar {
                 (x.percent !== null ? `<div class="cu-big"><i style="width:${Math.min(x.percent, 100)}%;background:${this.color(x.percent)}"></i></div>` : '') +
                 '</div>')
         }
+        if (u?.resetCredits) {
+            const { available, usableNow } = u.resetCredits
+            const usable = usableNow !== null && usableNow !== available ? ` · ${usableNow} usable now` : ''
+            rows.push('<div class="cu-row" title="Banked limit resets you can redeem to reset a usage limit early">' +
+                `<div class="cu-row-head"><span>Limit resets</span><span>${available} available${usable}</span></div></div>`)
+        }
         if (error) {
             rows.push(`<div class="cu-row cu-err">${esc(error.message)}</div>`)
         }
