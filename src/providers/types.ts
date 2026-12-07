@@ -33,12 +33,14 @@ export interface ExtraInfo {
     percent: number | null
 }
 
-/** Banked limit resets the user can redeem (Codex `rate_limit_reset_credits`). */
+/** Banked limit resets the user can redeem (Codex `rate_limit_reset_credits`, Claude `cedar_ember`). */
 export interface ResetCredits {
     /** Resets held by the account. */
     available: number
     /** How many could be applied right now; null when not reported. */
     usableNow: number | null
+    /** When the first of the held resets expires; absent or null when they do not expire or it is not reported. */
+    expiresAt?: Date | null
 }
 
 export interface ProviderUsage {

@@ -593,10 +593,12 @@ export class ClaudeUsageBar {
                 '</div>')
         }
         if (u?.resetCredits) {
-            const { available, usableNow } = u.resetCredits
+            const { available, usableNow, expiresAt } = u.resetCredits
             const usable = usableNow !== null && usableNow !== available ? ` · ${usableNow} usable now` : ''
             rows.push('<div class="cu-row" title="Banked limit resets you can redeem to reset a usage limit early">' +
-                `<div class="cu-row-head"><span>Limit resets</span><span>${available} available${usable}</span></div></div>`)
+                `<div class="cu-row-head"><span>Limit resets</span><span>${available} available${usable}</span></div>` +
+                (expiresAt && expiresAt.getTime() > Date.now() ? `<div class="cu-sub">First expires in ${fmtDuration(expiresAt.getTime() - Date.now())} · ${esc(expiresAt.toLocaleString())}</div>` : '') +
+                '</div>')
         }
         if (error) {
             rows.push(`<div class="cu-row cu-err">${esc(error.message)}</div>`)

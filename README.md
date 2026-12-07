@@ -2,7 +2,7 @@
 
 A [Tabby](https://github.com/Eugeny/tabby) plugin that shows your **Claude** (Claude Code / claude.ai plan) and **Codex** (ChatGPT plan) usage limits in a status bar at the bottom of the window. Approach borrowed from [CodexBar](https://github.com/steipete/CodexBar)'s Claude and Codex providers.
 
-The status bar shows one provider at a time: click its label (e.g. `✳ Claude ▾`) to pick another provider, click anywhere else for details. The details include a chart of the current 5h session (from the samples taken at each refresh) with the projected pace until the reset, and, for Codex, the banked limit resets you can redeem (`available`, plus how many are `usable now` when that differs).
+The status bar shows one provider at a time: click its label (e.g. `✳ Claude ▾`) to pick another provider, click anywhere else for details. The details include a chart of the current 5h session (from the samples taken at each refresh) with the projected pace until the reset, and the banked limit resets you can redeem (`available`, plus how many are `usable now` when that differs; for Claude also when the first one expires). The plugin only shows them: redeem a reset in Claude or Codex itself.
 
 ## Install
 
@@ -13,7 +13,7 @@ In Tabby: Settings → Plugins → search for `claude-usage` → Install, then r
 ### Claude
 
 - Reads Claude Code's OAuth login (read-only): `~/.claude/.credentials.json` (Linux / Windows, or `$CLAUDE_CONFIG_DIR`), and on macOS the Keychain item `Claude Code-credentials`.
-- Calls `GET https://api.anthropic.com/api/oauth/usage` (`anthropic-beta: oauth-2025-04-20`).
+- Calls `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1` (`anthropic-beta: oauth-2025-04-20`). `cedar_ember=1` asks for the banked limit resets; the server reports them only to Claude Code, so the request carries Claude Code's `User-Agent` (`claude-cli/<version> (external, cli)`).
 - If the token has expired, runs `claude -p /status` (throttled to once per 5 min) so the CLI renews its own token. No model request is sent.
 - Override the token with the `CLAUDE_USAGE_OAUTH_TOKEN` env var if needed.
 

@@ -31,6 +31,52 @@ test('claude: extra usage is reported in cents', () => {
     assert.equal(normalizeClaude({ extra_usage: { is_enabled: false, used_credits: 1, monthly_limit: 2 } }).extra, null)
 })
 
+test('claude: banked limit resets', () => {
+    const now = Date.parse('2026-12-07T10:00:00Z')
+    const resets = (r) => normalizeClaude({ cedar_ember: r }, now).resetCredits
+    let ids = 0
+    const grant = (g) => ({ id: `grant-${ids++}`, resets_total: 3, resets_left: 1, ends_at: '2026-12-16T04:59:00Z', clears: ['five_hour', 'seven_day'], usable_now: true, use_requires_limit: false, ...g })
+
+    // Not reported, or not served to this caller / account.
+    assert.equal(resets(undefined), null)
+    assert.equal(resets(null), null)
+    assert.equal(resets({ eligible: false, ineligible_reason: 'surface', grants: [] }), null)
+    assert.deepEqual(resets({ eligible: true, grants: [] }), { available: 0, usableNow: 0, expiresAt: null })
+
+    // Counts add up across grants; the earliest expiry wins.
+    assert.deepEqual(
+        resets({ eligible: true, grants: [grant({ resets_left: 2 }), grant({ ends_at: '2026-12-10T22:00:00Z' }), grant({ ends_at: '2027-03-09T07:59:00Z' })] }),
+        { available: 4, usableNow: 4, expiresAt: new Date('2026-12-10T22:00:00Z') },
+    )
+
+    // Spent, paused, expired and malformed grants are not held; a grant listed twice counts once, capped at its total.
+    const none = { available: 0, usableNow: 0, expiresAt: null }
+    for (const g of [{ resets_left: 0 }, { paused: true }, { ends_at: '2026-12-07T09:59:59Z' }, { ends_at: null }, { ends_at: 'soon' }, { resets_left: 'x' }, { resets_total: undefined }, { id: undefined }]) {
+        assert.deepEqual(resets({ eligible: true, grants: [grant(g)] }), none, JSON.stringify(g))
+    }
+    assert.deepEqual(resets({ eligible: true, grants: [null, 'x'] }), none)
+    assert.equal(resets({ eligible: true, grants: [grant({ id: 'a' }), grant({ id: 'a' })] }).available, 1)
+    assert.equal(resets({ eligible: true, grants: [grant({ resets_left: 9 })] }).available, 3)
+
+    // Held but not usable right now.
+    const held = (r) => resets({ eligible: true, ...r }).usableNow
+    assert.equal(held({ grants: [grant({ usable_now: false })] }), 0)
+    assert.equal(held({ grants: [grant()], cooldown_until: '2026-12-07T11:00:00Z' }), 0)
+    assert.equal(held({ grants: [grant()], cooldown_until: '2026-12-07T09:00:00Z' }), 1)
+    assert.equal(held({ grants: [grant({ blocking: ['seven_day_opus'] })] }), 0)
+    assert.equal(held({ grants: [grant({ blocking: ['seven_day'] })] }), 1)
+
+    // A grant that needs a limit to be hit is usable only once one of the limits it clears is exhausted.
+    const needsLimit = (g) => grant({ use_requires_limit: undefined, ...g })
+    assert.equal(held({ grants: [needsLimit()] }), 0)
+    assert.equal(held({ grants: [needsLimit()], at_limit: true, exhausted: ['seven_day_opus'] }), 0)
+    assert.equal(held({ grants: [needsLimit()], at_limit: true, exhausted: ['five_hour'] }), 1)
+    assert.equal(held({ grants: [needsLimit()], at_limit: false, exhausted: ['five_hour'] }), 0)
+    // One that gives the week back also counts the weekly limit.
+    assert.equal(held({ grants: [needsLimit({ clears: ['five_hour'] })], at_limit: true, exhausted: ['seven_day'] }), 0)
+    assert.equal(held({ grants: [needsLimit({ clears: ['five_hour'], gives_back_weekly: true })], at_limit: true, exhausted: ['seven_day'] }), 1)
+})
+
 test('codex: primary/secondary windows, plan and credits', () => {
     const u = normalizeCodex({
         plan_type: 'plus',

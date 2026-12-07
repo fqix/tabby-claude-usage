@@ -1,17 +1,18 @@
 // Claude provider, modeled on CodexBar's Claude OAuth provider:
 //   credentials: ~/.claude/.credentials.json, then macOS Keychain "Claude Code-credentials"
-//   endpoint:    GET https://api.anthropic.com/api/oauth/usage  (anthropic-beta: oauth-2025-04-20)
-// Read-only: never rewrites Claude Code's credentials.
+//   endpoint:    GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1  (anthropic-beta: oauth-2025-04-20)
+// Read-only: never rewrites Claude Code's credentials, never redeems a limit reset.
 
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import { httpGet, retryAfterMs, runCli } from './http'
-import { ExtraInfo, ProviderUsage, UsageError, UsageProvider, UsageWindow } from './types'
+import { ExtraInfo, ProviderUsage, ResetCredits, UsageError, UsageProvider, UsageWindow } from './types'
 
 const KEYCHAIN_SERVICE = 'Claude Code-credentials'
-const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
+// `cedar_ember=1` asks for the banked limit resets (the API's name for that program), as Claude Code does.
+const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1'
 const BETA_HEADER = 'oauth-2025-04-20'
 const FALLBACK_CLI_VERSION = '2.1.0'
 const DELEGATED_REFRESH_COOLDOWN_MS = 5 * 60 * 1000
@@ -32,6 +33,29 @@ interface RawLimit {
     resets_at?: string | null
     scope?: { model?: { display_name?: string } }
 }
+interface RawResetGrant {
+    id?: string
+    resets_total?: number
+    resets_left?: number
+    ends_at?: string | null
+    /** Limits this grant resets, e.g. "five_hour", "seven_day". */
+    clears?: string[] | null
+    /** Limits that keep the grant from being used, unless it clears them itself. */
+    blocking?: string[] | null
+    paused?: boolean
+    usable_now?: boolean
+    /** Unless false, the grant can only be used once one of the limits it clears is exhausted. */
+    use_requires_limit?: boolean
+    /** The grant also gives back the weekly limit, even when `clears` does not list it. */
+    gives_back_weekly?: boolean
+}
+interface RawResets {
+    eligible?: boolean
+    at_limit?: boolean
+    exhausted?: string[] | null
+    grants?: RawResetGrant[] | null
+    cooldown_until?: string | null
+}
 interface RawUsage {
     five_hour?: RawWindow | null
     seven_day?: RawWindow | null
@@ -39,6 +63,7 @@ interface RawUsage {
     seven_day_opus?: RawWindow | null
     limits?: RawLimit[] | null
     extra_usage?: { is_enabled?: boolean, monthly_limit?: number, used_credits?: number, currency?: string } | null
+    cedar_ember?: RawResets | null
 }
 
 function claudeConfigDir (): string {
@@ -129,7 +154,46 @@ function toWindow (w: RawWindow | null | undefined, title: string, label: string
     return { title, label, percent: w.utilization, resetsAt: w.resets_at ? new Date(w.resets_at) : null }
 }
 
-export function normalizeClaude (raw: RawUsage): Pick<ProviderUsage, 'session' | 'weekly' | 'windows' | 'extra' | 'resetCredits'> {
+const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []
+
+/** Banked limit resets: grants that still hold resets, are not paused and have not expired. */
+function toResetCredits (r: RawResets | null | undefined, now: number): ResetCredits | null {
+    // Not eligible covers accounts without the program and callers the server does not serve it to.
+    if (r?.eligible !== true) {
+        return null
+    }
+    const cooling = !!r.cooldown_until && Date.parse(r.cooldown_until) > now
+    const exhausted = r.at_limit === true ? strings(r.exhausted) : []
+    let available = 0
+    let usableNow = 0
+    let expiresAt: number | null = null
+    const seen = new Set<string>()
+    const count = (v: unknown): number => typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : 0
+    for (const g of Array.isArray(r.grants) ? r.grants : []) {
+        const left = Math.min(count(g?.resets_left), count(g?.resets_total))
+        const endsAt = g?.ends_at ? Date.parse(g.ends_at) : NaN
+        // Same grants Claude's own apps count: well-formed, listed once, not spent, paused or expired.
+        if (typeof g?.id !== 'string' || seen.has(g.id) || left <= 0 || g.paused === true || !(endsAt > now)) {
+            continue
+        }
+        seen.add(g.id)
+        available += left
+        if (expiresAt === null || endsAt < expiresAt) {
+            expiresAt = endsAt
+        }
+        const clears = strings(g.clears)
+        const blocked = strings(g.blocking).some(b => !clears.includes(b))
+        // A grant that gives the week back counts the weekly limit as one it clears.
+        const lifts = g.gives_back_weekly === true ? [...clears, 'seven_day'] : clears
+        const limitMet = g.use_requires_limit === false || lifts.some(c => exhausted.includes(c))
+        if (g.usable_now === true && !cooling && !blocked && limitMet) {
+            usableNow += left
+        }
+    }
+    return { available, usableNow, expiresAt: expiresAt === null ? null : new Date(expiresAt) }
+}
+
+export function normalizeClaude (raw: RawUsage, now: number = Date.now()): Pick<ProviderUsage, 'session' | 'weekly' | 'windows' | 'extra' | 'resetCredits'> {
     const session = toWindow(raw.five_hour, 'Session (5h)', '5h')
     const weekly = toWindow(raw.seven_day, 'Weekly (all models)', '7d')
     const windows = [
@@ -171,7 +235,7 @@ export function normalizeClaude (raw: RawUsage): Pick<ProviderUsage, 'session' |
         }
     }
 
-    return { session, weekly, windows, extra, resetCredits: null }
+    return { session, weekly, windows, extra, resetCredits: toResetCredits(raw.cedar_ember, now) }
 }
 
 async function fetchClaudeUsage (): Promise<ProviderUsage> {
@@ -188,7 +252,8 @@ async function fetchClaudeUsage (): Promise<ProviderUsage> {
         Accept: 'application/json',
         'Content-Type': 'application/json',
         'anthropic-beta': BETA_HEADER,
-        'User-Agent': `claude-code/${await detectCliVersion()}`,
+        // Claude Code's own User-Agent: the server reports limit resets only to a client it recognizes.
+        'User-Agent': `claude-cli/${await detectCliVersion()} (external, cli)`,
     })
     if (res.status === 200) {
         let raw: RawUsage
