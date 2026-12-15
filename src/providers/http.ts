@@ -39,14 +39,22 @@ export function retryAfterMs (header: string | string[] | undefined): number | n
  * Run a CLI command. On macOS/Linux it goes through the user's login shell so PATH includes
  * npm/homebrew bins even when Tabby is launched from the desktop; on Windows through cmd.exe.
  */
-export function runCli (command: string, timeout: number): Promise<{ ok: boolean, stdout: string }> {
+export function runCli (command: string, timeout: number, env?: Record<string, string>): Promise<{ ok: boolean, stdout: string }> {
     return new Promise(resolve => {
         const done = (err: Error | null, stdout: string): void => resolve({ ok: !err, stdout: stdout || '' })
         if (process.platform === 'win32') {
-            execFile(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], { timeout, cwd: os.tmpdir(), windowsHide: true }, done)
+            const options = { timeout, cwd: os.tmpdir(), windowsHide: true, env: env ? { ...process.env, ...env } : undefined }
+            execFile(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', command], options, done)
         } else {
             const shell = process.env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh')
-            execFile(shell, ['-lc', command], { timeout, cwd: os.tmpdir() }, done)
+            // Assigned inside the command, so the login shell's profile cannot override them.
+            const assignments = Object.entries(env ?? {}).map(([k, v]) => `${shellAssign(k, v)} `).join('')
+            execFile(shell, ['-lc', assignments + command], { timeout, cwd: os.tmpdir() }, done)
         }
     })
+}
+
+/** `NAME='value'` for a POSIX shell, with single quotes in the value escaped. */
+export function shellAssign (name: string, value: string): string {
+    return `${name}='${value.replace(/'/g, `'\\''`)}'`
 }

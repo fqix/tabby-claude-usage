@@ -1,4 +1,11 @@
-export type ProviderId = 'claude' | 'codex' | 'agy'
+/** 'claude', 'codex', 'agy', or `claude:<account>` for each additional Claude account. */
+export type ProviderId = string
+
+/** A Claude Code login, identified by its config folder (CLAUDE_CONFIG_DIR). */
+export interface ClaudeAccount {
+    label: string
+    configDir: string
+}
 
 export type UsageErrorKind = 'auth' | 'rateLimited' | 'server' | 'network' | 'credentials' | 'notConfigured'
 
