@@ -61,3 +61,26 @@ test('providers: the same accounts return the same provider objects', () => {
     const second = providersFor(JSON.parse(JSON.stringify(a)))
     first.forEach((p, i) => assert.equal(second[i], p))
 })
+
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const { discoverClaudeAccounts } = require('../dist/providers/claudeAccounts')
+
+test('claude accounts: detection lists logged-in .claude and .claude-* folders, default first', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-home-'))
+    for (const d of ['.claude-account2', '.claude', '.claude-empty']) {
+        fs.mkdirSync(path.join(home, d))
+    }
+    fs.writeFileSync(path.join(home, '.claudex'), '')
+    const found = await discoverClaudeAccounts(home, async dir => !dir.endsWith('.claude-empty'))
+    assert.deepEqual(found, [
+        { label: 'Claude', configDir: '~/.claude' },
+        { label: 'account2', configDir: '~/.claude-account2' },
+    ])
+})
+
+test('providers: accounts without a folder are skipped', () => {
+    assert.deepEqual(providersFor([{ label: '', configDir: ' ' }]).map(p => p.id), ['claude', 'codex', 'agy'])
+    assert.deepEqual(providersFor([{ label: 'Main', configDir: '~/.claude' }, { label: 'New', configDir: '' }]).map(p => p.id), ['claude', 'codex', 'agy'])
+})

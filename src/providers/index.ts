@@ -16,7 +16,8 @@ let cached: { key: string, providers: UsageProvider[] } = { key: '[]', providers
  * The same accounts return the same objects, which keep per-account state such as the refresh cooldown.
  */
 export function providersFor (accounts: ClaudeAccount[] | undefined): UsageProvider[] {
-    const list = accounts ?? []
+    // A row being added in settings has no folder yet.
+    const list = (accounts ?? []).filter(a => a.configDir?.trim())
     const key = JSON.stringify(list.map(a => [a.label, a.configDir]))
     if (key !== cached.key) {
         const used = new Set<string>()

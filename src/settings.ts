@@ -4,7 +4,8 @@ import { SettingsTabProvider } from 'tabby-settings'
 import { celebrate, EFFECTS } from './celebrate'
 import { ClaudeUsageConfig, FORMAT_PLACEHOLDERS } from './config'
 import { DEFAULT_RULES, EventRule, UsageEvent } from './events'
-import { providersFor } from './providers'
+import { ClaudeAccount, providersFor, UsageProvider } from './providers'
+import { discoverClaudeAccounts, resolveConfigDir } from './providers/claudeAccounts'
 import { DEFAULT_TEMPLATE, eventMessage, sendWebhook, TEMPLATE_KEYS, webhookBodies } from './webhook'
 
 type FieldType = 'toggle' | 'number' | 'select' | 'text' | 'textarea'
@@ -33,7 +34,7 @@ interface Section {
     /** Shown only while the status bar is enabled. */
     needsEnabled?: boolean
     /** Extra content below the fields. */
-    extra?: 'placeholders' | 'webhookRules'
+    extra?: 'placeholders' | 'webhookRules' | 'claudeAccounts'
 }
 
 const usesFormat = (cfg: ClaudeUsageConfig): boolean => cfg.useCustomFormat && !!cfg.format?.trim()
@@ -56,6 +57,7 @@ const SECTIONS: Section[] = [
             { key: 'showCodex', type: 'toggle', title: 'Codex', description: 'Reads the Codex ChatGPT login (~/.codex/auth.json); skipped when not logged in' },
             { key: 'showAgy', type: 'toggle', title: 'Antigravity', description: 'Runs `agy usage` (Antigravity CLI, ~/.gemini/bin/agy); skipped when not installed' },
         ],
+        extra: 'claudeAccounts',
     },
     {
         title: 'Thresholds',
@@ -173,6 +175,21 @@ const SECTIONS: Section[] = [
             </div>
         </ng-container>
 
+        <ng-container *ngIf="s.extra === 'claudeAccounts' && cfg.showClaude">
+            <h5 class="mt-3">Claude accounts</h5>
+            <div class="section-desc">One per Claude Code config folder (CLAUDE_CONFIG_DIR). Each appears in the provider switcher. Leave empty to use the default login.</div>
+            <div class="rule" *ngFor="let a of cfg.claudeAccounts; let i = index">
+                <input class="form-control account-label" type="text" placeholder="Label" [(ngModel)]="a.label" (ngModelChange)="save()">
+                <input class="form-control text-field" type="text" placeholder="~/.claude-work" [(ngModel)]="a.configDir" (ngModelChange)="save()">
+                <button class="btn btn-link" title="Remove" (click)="removeAccount(i)">✕</button>
+            </div>
+            <div class="mt-2">
+                <button class="btn btn-secondary me-2" (click)="addAccount()">Add account</button>
+                <button class="btn btn-secondary" [disabled]="busy" (click)="detectAccounts()">Detect accounts</button>
+            </div>
+            <div *ngIf="accountsResult" class="section-desc mt-2">{{ accountsResult }}</div>
+        </ng-container>
+
         <table *ngIf="s.extra === 'placeholders' && cfg.useCustomFormat" class="table table-sm mt-2 placeholders">
             <tr *ngFor="let p of placeholders">
                 <td><code>{{ p[0] }}</code></td>
@@ -235,6 +252,7 @@ const SECTIONS: Section[] = [
         .rule { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
         .rule select { width: auto; max-width: 100%; min-width: 0; }
         .rule .pct { width: 80px; }
+        .rule .account-label { width: 140px; flex: none; }
     `],
 })
 export class ClaudeUsageSettingsTabComponent {
@@ -242,9 +260,18 @@ export class ClaudeUsageSettingsTabComponent {
     placeholders = FORMAT_PLACEHOLDERS
     templateKeys = TEMPLATE_KEYS
     busy = false
+    private ruleProvidersFor: UsageProvider[] | null = null
+    private ruleProviderOptions: [string, string][] = []
+    /** Rebuilt only when the provider list changes, so the dropdowns keep their options between change detections. */
     get ruleProviders (): [string, string][] {
-        return [['any', 'Any provider'], ...providersFor(this.cfg.claudeAccounts).map((p): [string, string] => [p.id, p.name])]
+        const providers = providersFor(this.cfg.claudeAccounts)
+        if (providers !== this.ruleProvidersFor) {
+            this.ruleProvidersFor = providers
+            this.ruleProviderOptions = [['any', 'Any provider'], ...providers.map((p): [string, string] => [p.id, p.name])]
+        }
+        return this.ruleProviderOptions
     }
+    accountsResult = ''
     ruleWindows = [['any', 'any limit'], ['session', 'Session (5h)'], ['weekly', 'Weekly']]
     webhookResult = ''
     webhookFailed = false
@@ -255,6 +282,7 @@ export class ClaudeUsageSettingsTabComponent {
         // Until the user edits them, the rules come from the defaults; copy them into the stored config
         // so that editing a rule in place is saved (and never changes DEFAULT_RULES).
         this.cfg.webhookRules = (this.cfg.webhookRules ?? DEFAULT_RULES).map((r: EventRule) => ({ ...r }))
+        this.cfg.claudeAccounts = (this.cfg.claudeAccounts ?? []).map((a: ClaudeAccount) => ({ ...a }))
     }
 
     get cfg (): any {
@@ -287,6 +315,33 @@ export class ClaudeUsageSettingsTabComponent {
     resetTemplate (): void {
         this.cfg.webhookTemplate = DEFAULT_TEMPLATE
         this.save()
+    }
+
+    addAccount (): void {
+        this.cfg.claudeAccounts = [...this.cfg.claudeAccounts, { label: '', configDir: '' }]
+        this.save()
+    }
+
+    removeAccount (i: number): void {
+        this.cfg.claudeAccounts = this.cfg.claudeAccounts.filter((_: ClaudeAccount, j: number) => j !== i)
+        this.save()
+    }
+
+    /** Add logged-in ~/.claude and ~/.claude-* folders that are not listed yet. */
+    async detectAccounts (): Promise<void> {
+        this.busy = true
+        try {
+            const listed = new Set(this.cfg.claudeAccounts.filter((a: ClaudeAccount) => a.configDir).map((a: ClaudeAccount) => resolveConfigDir(a.configDir)))
+            const added = (await discoverClaudeAccounts()).filter(a => !listed.has(resolveConfigDir(a.configDir)))
+            this.cfg.claudeAccounts = [...this.cfg.claudeAccounts, ...added]
+            this.accountsResult = added.length ? `Added ${added.map(a => a.configDir).join(', ')}` : 'No new logged-in accounts found'
+            this.save()
+        } catch (e: any) {
+            this.accountsResult = `Detection failed: ${e?.message ?? e}`
+        } finally {
+            this.busy = false
+            this.cdr.detectChanges()
+        }
     }
 
     resetRules (): void {

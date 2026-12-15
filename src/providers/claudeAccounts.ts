@@ -3,6 +3,8 @@
 // for any other folder, under "Claude Code-credentials-<first 8 hex chars of sha256(folder)>".
 
 import * as crypto from 'crypto'
+import * as fs from 'fs'
+import { execFile } from 'child_process'
 import * as os from 'os'
 import * as path from 'path'
 import { ClaudeAccount } from './types'
@@ -35,4 +37,35 @@ export function accountSlug (account: ClaudeAccount): string {
 /** The label to show: the configured one, or the folder name when it is empty. */
 export function accountLabel (account: ClaudeAccount): string {
     return account.label?.trim() || path.basename(account.configDir ?? '').replace(/^\./, '') || 'Claude'
+}
+
+/** Whether `dir` holds a Claude Code login: a credentials file, or (macOS) a Keychain item. Never reads the secret. */
+export async function hasClaudeLogin (dir: string): Promise<boolean> {
+    try {
+        await fs.promises.access(path.join(dir, '.credentials.json'))
+        return true
+    } catch { }
+    if (process.platform !== 'darwin') {
+        return false
+    }
+    // Without -w, `security` looks the item up by its attributes and prints no password.
+    return new Promise(resolve => {
+        execFile('/usr/bin/security', ['find-generic-password', '-s', keychainService(dir)], { timeout: 10000 }, err => resolve(!err))
+    })
+}
+
+/** Logged-in `~/.claude` and `~/.claude-*` folders: `.claude` first, then by name. */
+export async function discoverClaudeAccounts (home: string = os.homedir(), hasLogin: (dir: string) => Promise<boolean> = hasClaudeLogin): Promise<ClaudeAccount[]> {
+    const entries = await fs.promises.readdir(home, { withFileTypes: true })
+    const names = entries
+        .filter(e => e.isDirectory() && (e.name === '.claude' || e.name.startsWith('.claude-')))
+        .map(e => e.name)
+        .sort((a, b) => a === '.claude' ? -1 : b === '.claude' ? 1 : a.localeCompare(b))
+    const found: ClaudeAccount[] = []
+    for (const name of names) {
+        if (await hasLogin(path.join(home, name))) {
+            found.push({ label: name === '.claude' ? 'Claude' : name.slice('.claude-'.length), configDir: `~/${name}` })
+        }
+    }
+    return found
 }
