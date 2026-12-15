@@ -1,6 +1,9 @@
 // Run with `npm test` (builds first, then tests the compiled modules).
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const { keychainService, accountSlug } = require('../dist/providers/claudeAccounts')
 const { shellAssign } = require('../dist/providers/http')
 const { createClaudeProvider } = require('../dist/providers/claude')
@@ -10,7 +13,8 @@ test('claude accounts: the default folder uses the unsuffixed Keychain service',
     assert.equal(keychainService('/Users/u/.claude/', '/Users/u'), 'Claude Code-credentials')
 })
 
-test('claude accounts: other folders get the first 8 hex chars of sha256(path)', () => {
+// The hash pins a POSIX path; Keychain items only exist on macOS.
+test('claude accounts: other folders get the first 8 hex chars of sha256(path)', { skip: process.platform === 'win32' }, () => {
     assert.equal(keychainService('/Users/singhible/.claude-account2'), 'Claude Code-credentials-7c92ff35')
     assert.equal(keychainService('~/.claude-account2/', '/Users/singhible'), 'Claude Code-credentials-7c92ff35')
 })
@@ -62,9 +66,6 @@ test('providers: the same accounts return the same provider objects', () => {
     first.forEach((p, i) => assert.equal(second[i], p))
 })
 
-const fs = require('fs')
-const os = require('os')
-const path = require('path')
 const { discoverClaudeAccounts } = require('../dist/providers/claudeAccounts')
 
 test('claude accounts: detection lists logged-in .claude and .claude-* folders, default first', async () => {
@@ -109,5 +110,5 @@ test('provider state: another login under the same id starts fresh and is marked
 test('claude accounts: refreshing the ~/.claude login leaves CLAUDE_CONFIG_DIR unset', () => {
     assert.equal(refreshEnv('~/.claude', '/h'), undefined)
     assert.equal(refreshEnv('/h/.claude/', '/h'), undefined)
-    assert.deepEqual(refreshEnv('~/.claude-work', '/h'), { CLAUDE_CONFIG_DIR: '/h/.claude-work' })
+    assert.deepEqual(refreshEnv('~/.claude-work', '/h'), { CLAUDE_CONFIG_DIR: path.resolve('/h', '.claude-work') })
 })

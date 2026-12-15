@@ -21,7 +21,7 @@ export function resolveConfigDir (dir: string, home: string = os.homedir()): str
 
 export function keychainService (configDir: string, home: string = os.homedir()): string {
     const resolved = resolveConfigDir(configDir, home)
-    if (resolved === path.join(home, '.claude')) {
+    if (resolved === path.resolve(home, '.claude')) {
         return KEYCHAIN_SERVICE
     }
     return `${KEYCHAIN_SERVICE}-${crypto.createHash('sha256').update(resolved).digest('hex').slice(0, 8)}`
@@ -73,5 +73,5 @@ export async function discoverClaudeAccounts (home: string = os.homedir(), hasLo
 /** Environment for the CLI refresh: none for ~/.claude, whose login Claude Code keeps without CLAUDE_CONFIG_DIR. */
 export function refreshEnv (configDir: string, home: string = os.homedir()): Record<string, string> | undefined {
     const resolved = resolveConfigDir(configDir, home)
-    return resolved === path.join(home, '.claude') ? undefined : { CLAUDE_CONFIG_DIR: resolved }
+    return resolved === path.resolve(home, '.claude') ? undefined : { CLAUDE_CONFIG_DIR: resolved }
 }
