@@ -7,7 +7,7 @@ import { sessionChartSvg } from './chart'
 import { ClaudeUsageConfig, DEFAULT_CONFIG, FORMAT_KEYS } from './config'
 import { loadSamples, project, recordSample, sessionSeries } from './history'
 import { claimEvents, detectEvents, detectResets, loadSnapshot, saveSnapshot, WindowKind, WindowSnapshot } from './events'
-import { PROVIDERS, ProviderId, ProviderUsage, UsageError, UsageProvider, UsageWindow } from './providers'
+import { providersFor, ProviderId, ProviderUsage, UsageError, UsageProvider, UsageWindow } from './providers'
 import { sendWebhook, webhookBodies } from './webhook'
 
 const RATE_LIMIT_BACKOFF_MS = 15 * 60 * 1000
@@ -139,9 +139,7 @@ const SHORT_ERRORS: Record<string, string> = {
 const shortError = (e: Error): string => (e instanceof UsageError && SHORT_ERRORS[e.kind]) || 'error'
 
 export class ClaudeUsageBar {
-    private states = new Map<ProviderId, ProviderState>(PROVIDERS.map(p => [p.id, {
-        usage: null, error: null, loading: false, lastAttemptAt: 0, backoffUntil: 0,
-    }]))
+    private states = new Map<ProviderId, ProviderState>()
     private popOpen = false
     private bar!: HTMLDivElement
     private pop: HTMLDivElement | null = null
@@ -156,8 +154,18 @@ export class ClaudeUsageBar {
         return { ...DEFAULT_CONFIG, ...this.getConfig() }
     }
 
+    /** Providers in display order: one per configured Claude account, then Codex and Antigravity. */
+    private get providers (): UsageProvider[] {
+        return providersFor(this.cfg.claudeAccounts)
+    }
+
     private state (p: UsageProvider): ProviderState {
-        return this.states.get(p.id)!
+        let st = this.states.get(p.id)
+        if (!st) {
+            st = { usage: null, error: null, loading: false, lastAttemptAt: 0, backoffUntil: 0 }
+            this.states.set(p.id, st)
+        }
+        return st
     }
 
     private isEnabled (p: UsageProvider, cfg = this.cfg): boolean {
@@ -169,7 +177,7 @@ export class ClaudeUsageBar {
 
     /** Enabled providers worth showing: a provider without credentials is hidden rather than shown as an error. */
     private visibleProviders (cfg = this.cfg): UsageProvider[] {
-        return PROVIDERS.filter(p => {
+        return providersFor(cfg.claudeAccounts).filter(p => {
             const err = this.state(p).error
             return this.isEnabled(p, cfg) && !(err instanceof UsageError && err.kind === 'notConfigured')
         })
@@ -289,7 +297,7 @@ export class ClaudeUsageBar {
         const cfg = this.cfg
         const intervalMs = this.intervalMs(cfg)
         const now = Date.now()
-        for (const p of PROVIDERS) {
+        for (const p of providersFor(cfg.claudeAccounts)) {
             const st = this.state(p)
             const resetDue = st.usage?.windows.some(w => {
                 const due = w.resetsAt ? w.resetsAt.getTime() + RESET_GRACE_MS : Infinity
@@ -415,7 +423,7 @@ export class ClaudeUsageBar {
             ? `<span style="color:${this.color(pct(w))}">${pct(w)}%</span>`
             : '–'
         const values: Record<string, string> = {}
-        for (const p of PROVIDERS) {
+        for (const p of this.providers) {
             const u = this.state(p).usage
             const model = u ? modelWindow(u) : null
             const v: Record<string, string> = {
@@ -430,7 +438,8 @@ export class ClaudeUsageBar {
                 plan: esc(u?.plan?.toUpperCase() ?? ''),
             }
             for (const [key] of FORMAT_KEYS) {
-                values[`${p.id}_${key}`] = v[key]
+                // `claude:work` -> {claude_work_session}
+                values[`${p.id.replace(':', '_')}_${key}`] = v[key]
                 if (p.id === 'claude') {
                     values[key] = v[key]
                 }
@@ -439,8 +448,8 @@ export class ClaudeUsageBar {
         const fetchedAt = this.activeProvider() && this.state(this.activeProvider()!).usage?.fetchedAt
         values.updated = esc(fetchedAt ? fmtAgo(fetchedAt) : '')
         // Escape literal text between placeholders, substitute known placeholders.
-        return format.split(/(\{[a-z_]+\})/).map(part => {
-            const key = /^\{([a-z_]+)\}$/.exec(part)?.[1]
+        return format.split(/(\{[a-z0-9_]+\})/).map(part => {
+            const key = /^\{([a-z0-9_]+)\}$/.exec(part)?.[1]
             return key && key in values ? values[key] : esc(part)
         }).join('')
     }
@@ -524,7 +533,7 @@ export class ClaudeUsageBar {
         this.menu.id = 'claude-usage-menu'
         this.menu.addEventListener('click', e => {
             const id = (e.target as HTMLElement).closest<HTMLElement>('[data-provider]')?.dataset.provider
-            const p = PROVIDERS.find(x => x.id === id)
+            const p = this.providers.find(x => x.id === id)
             if (p) {
                 this.selectProvider(p)
             }

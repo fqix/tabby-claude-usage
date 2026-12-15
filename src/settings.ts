@@ -4,7 +4,7 @@ import { SettingsTabProvider } from 'tabby-settings'
 import { celebrate, EFFECTS } from './celebrate'
 import { ClaudeUsageConfig, FORMAT_PLACEHOLDERS } from './config'
 import { DEFAULT_RULES, EventRule, UsageEvent } from './events'
-import { PROVIDERS } from './providers'
+import { providersFor } from './providers'
 import { DEFAULT_TEMPLATE, eventMessage, sendWebhook, TEMPLATE_KEYS, webhookBodies } from './webhook'
 
 type FieldType = 'toggle' | 'number' | 'select' | 'text' | 'textarea'
@@ -242,7 +242,9 @@ export class ClaudeUsageSettingsTabComponent {
     placeholders = FORMAT_PLACEHOLDERS
     templateKeys = TEMPLATE_KEYS
     busy = false
-    ruleProviders = [['any', 'Any provider'], ['claude', 'Claude'], ['codex', 'Codex'], ['agy', 'Antigravity']]
+    get ruleProviders (): [string, string][] {
+        return [['any', 'Any provider'], ...providersFor(this.cfg.claudeAccounts).map((p): [string, string] => [p.id, p.name])]
+    }
     ruleWindows = [['any', 'any limit'], ['session', 'Session (5h)'], ['weekly', 'Weekly']]
     webhookResult = ''
     webhookFailed = false
@@ -304,14 +306,15 @@ export class ClaudeUsageSettingsTabComponent {
     async testWebhook (rule?: EventRule): Promise<void> {
         const cfg = this.cfg as ClaudeUsageConfig
         const r: EventRule = rule ?? { enabled: true, provider: 'claude', window: 'session', event: 'threshold', threshold: 90 }
-        const provider = PROVIDERS.find(p => p.id === r.provider)?.id ?? 'claude'
+        const providers = providersFor(cfg.claudeAccounts)
+        const provider = providers.find(p => p.id === r.provider)?.id ?? 'claude'
         const windows = { any: ['Session (5h)', '5h'], session: ['Session (5h)', '5h'], weekly: ['Weekly (all models)', '7d'], model: ['Weekly (Sonnet)', 'Sonnet'] }
         const [title, label] = windows[r.window] ?? windows.any
         const threshold = Number(r.threshold) || 90
         const sample: UsageEvent = {
             type: r.event,
             provider,
-            providerName: PROVIDERS.find(p => p.id === provider)!.name,
+            providerName: providers.find(p => p.id === provider)!.name,
             window: { title, label, percent: r.event === 'reset' ? 0 : threshold, resetsAt: new Date(Date.now() + 2 * 3600 * 1000) },
             kind: r.window === 'any' ? 'session' : r.window,
             previousPercent: r.event === 'reset' ? Math.max(threshold, 80) : Math.max(threshold - 5, 0),
