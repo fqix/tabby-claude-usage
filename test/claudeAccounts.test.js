@@ -33,3 +33,31 @@ test('claude accounts: provider names and brands come from the label', () => {
     assert.equal(main.name, 'Claude')
     assert.equal(main.brand, '✳ Claude')
 })
+
+const { providersFor } = require('../dist/providers')
+
+test('providers: no accounts keeps the 0.7.0 list', () => {
+    assert.deepEqual(providersFor([]).map(p => p.id), ['claude', 'codex', 'agy'])
+    assert.deepEqual(providersFor(undefined).map(p => p.id), ['claude', 'codex', 'agy'])
+})
+
+test('providers: each account becomes a provider, the first keeps the claude id', () => {
+    const ids = providersFor([{ label: 'Main', configDir: '~/.claude' }, { label: 'Work', configDir: '~/.claude-work' }]).map(p => p.id)
+    assert.deepEqual(ids, ['claude', 'claude:work', 'codex', 'agy'])
+})
+
+test('providers: accounts with the same label get distinct ids', () => {
+    const ids = providersFor([
+        { label: 'Main', configDir: '~/.claude' },
+        { label: 'Work', configDir: '~/.claude-a' },
+        { label: 'Work', configDir: '~/.claude-b' },
+    ]).map(p => p.id)
+    assert.deepEqual(ids, ['claude', 'claude:work', 'claude:work_2', 'codex', 'agy'])
+})
+
+test('providers: the same accounts return the same provider objects', () => {
+    const a = [{ label: 'Main', configDir: '~/.claude' }, { label: 'Work', configDir: '~/.claude-work' }]
+    const first = providersFor(a)
+    const second = providersFor(JSON.parse(JSON.stringify(a)))
+    first.forEach((p, i) => assert.equal(second[i], p))
+})

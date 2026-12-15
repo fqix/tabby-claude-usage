@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core'
 import { ConfigProvider } from 'tabby-core'
 import { EffectId } from './celebrate'
-import { ProviderId } from './providers/types'
+import { ClaudeAccount, ProviderId } from './providers/types'
 import { DEFAULT_RULES, EventRule } from './events'
 import { DEFAULT_TEMPLATE } from './webhook'
 
@@ -9,6 +9,8 @@ import { DEFAULT_TEMPLATE } from './webhook'
 export interface ClaudeUsageConfig {
     enabled: boolean
     showClaude: boolean
+    /** Claude Code logins, one per config folder; empty means the default login only. */
+    claudeAccounts: ClaudeAccount[]
     /** Hidden automatically when ~/.codex/auth.json has no ChatGPT login. */
     showCodex: boolean
     /** Hidden automatically when the Antigravity CLI (agy) is not installed. */
@@ -53,6 +55,7 @@ export interface ClaudeUsageConfig {
 export const DEFAULT_CONFIG: ClaudeUsageConfig = {
     enabled: true,
     showClaude: true,
+    claudeAccounts: [],
     showCodex: true,
     showAgy: true,
     barProvider: 'claude',
@@ -99,6 +102,7 @@ export const FORMAT_PLACEHOLDERS: [string, string][] = [
     ['{codex_session}, {codex_weekly}, …', 'Same keys with a codex_ prefix for Codex'],
     ['{agy_session}, {agy_weekly}, …', 'Same keys with an agy_ prefix for Antigravity'],
     ['{claude_session}, …', 'Explicit claude_ prefix also works'],
+    ['{claude_<account>_session}, …', 'Other Claude accounts, by their label, e.g. {claude_work_session}'],
     ['{updated}', 'Time since last refresh'],
 ]
 
