@@ -69,3 +69,9 @@ export async function discoverClaudeAccounts (home: string = os.homedir(), hasLo
     }
     return found
 }
+
+/** Environment for the CLI refresh: none for ~/.claude, whose login Claude Code keeps without CLAUDE_CONFIG_DIR. */
+export function refreshEnv (configDir: string, home: string = os.homedir()): Record<string, string> | undefined {
+    const resolved = resolveConfigDir(configDir, home)
+    return resolved === path.join(home, '.claude') ? undefined : { CLAUDE_CONFIG_DIR: resolved }
+}

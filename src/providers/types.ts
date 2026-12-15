@@ -69,5 +69,7 @@ export interface UsageProvider {
     /** Status bar brand, e.g. "✳ Claude". */
     brand: string
     color: string
+    /** What the usage belongs to when the id can move between logins (a Claude config folder); defaults to the id. */
+    key?: string
     fetchUsage (): Promise<ProviderUsage>
 }

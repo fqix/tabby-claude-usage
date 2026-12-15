@@ -179,8 +179,8 @@ const SECTIONS: Section[] = [
             <h5 class="mt-3">Claude accounts</h5>
             <div class="section-desc">One per Claude Code config folder (CLAUDE_CONFIG_DIR). Each appears in the provider switcher. Leave empty to use the default login.</div>
             <div class="rule" *ngFor="let a of cfg.claudeAccounts; let i = index">
-                <input class="form-control account-label" type="text" placeholder="Label" [(ngModel)]="a.label" (ngModelChange)="save()">
-                <input class="form-control text-field" type="text" placeholder="~/.claude-work" [(ngModel)]="a.configDir" (ngModelChange)="save()">
+                <input class="form-control account-label" type="text" placeholder="Label" [ngModelOptions]="{ updateOn: 'blur' }" [(ngModel)]="a.label" (ngModelChange)="save()">
+                <input class="form-control text-field" type="text" placeholder="~/.claude-work" [ngModelOptions]="{ updateOn: 'blur' }" [(ngModel)]="a.configDir" (ngModelChange)="save()">
                 <button class="btn btn-link" title="Remove" (click)="removeAccount(i)">✕</button>
             </div>
             <div class="mt-2">

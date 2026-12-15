@@ -8,7 +8,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import { httpGet, retryAfterMs, runCli } from './http'
-import { accountLabel, accountSlug, DEFAULT_CLAUDE_ACCOUNT, keychainService, resolveConfigDir } from './claudeAccounts'
+import { accountLabel, accountSlug, DEFAULT_CLAUDE_ACCOUNT, keychainService, refreshEnv, resolveConfigDir } from './claudeAccounts'
 import { ClaudeAccount, ExtraInfo, ProviderUsage, ResetCredits, UsageError, UsageProvider, UsageWindow } from './types'
 
 // `cedar_ember=1` asks for the banked limit resets (the API's name for that program), as Claude Code does.
@@ -282,7 +282,7 @@ export function createClaudeProvider (account: ClaudeAccount, primary: boolean):
             return
         }
         lastDelegatedRefresh = Date.now()
-        await runCli('claude -p /status', 45000, isDefault ? undefined : { CLAUDE_CONFIG_DIR: configDir() })
+        await runCli('claude -p /status', 45000, isDefault ? undefined : refreshEnv(configDir()))
     }
 
     const label = accountLabel(account)
@@ -291,6 +291,7 @@ export function createClaudeProvider (account: ClaudeAccount, primary: boolean):
         name: label === 'Claude' ? 'Claude' : `Claude · ${label}`,
         brand: `✳ ${label}`,
         color: '#d97757',
+        key: isDefault ? undefined : resolveConfigDir(account.configDir),
         fetchUsage: () => fetchClaudeUsage(configDir(), primary, refresh),
     }
 }

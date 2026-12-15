@@ -84,3 +84,30 @@ test('providers: accounts without a folder are skipped', () => {
     assert.deepEqual(providersFor([{ label: '', configDir: ' ' }]).map(p => p.id), ['claude', 'codex', 'agy'])
     assert.deepEqual(providersFor([{ label: 'Main', configDir: '~/.claude' }, { label: 'New', configDir: '' }]).map(p => p.id), ['claude', 'codex', 'agy'])
 })
+
+const { stateFor } = require('../dist/providerState')
+const { refreshEnv } = require('../dist/providers/claudeAccounts')
+
+test('provider state: the same login keeps its state', () => {
+    const states = new Map()
+    const p = { id: 'claude', key: '/h/.claude' }
+    const st = stateFor(states, p)
+    st.lastAttemptAt = 5
+    assert.equal(stateFor(states, { ...p }), st)
+    assert.equal(st.handover, false)
+})
+
+test('provider state: another login under the same id starts fresh and is marked as a handover', () => {
+    const states = new Map()
+    stateFor(states, { id: 'claude', key: '/h/.claude' }).lastAttemptAt = 5
+    const st = stateFor(states, { id: 'claude', key: '/h/.claude-work' })
+    assert.equal(st.lastAttemptAt, 0)
+    assert.equal(st.usage, null)
+    assert.equal(st.handover, true)
+})
+
+test('claude accounts: refreshing the ~/.claude login leaves CLAUDE_CONFIG_DIR unset', () => {
+    assert.equal(refreshEnv('~/.claude', '/h'), undefined)
+    assert.equal(refreshEnv('/h/.claude/', '/h'), undefined)
+    assert.deepEqual(refreshEnv('~/.claude-work', '/h'), { CLAUDE_CONFIG_DIR: '/h/.claude-work' })
+})

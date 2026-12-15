@@ -5,8 +5,9 @@ import * as path from 'path'
 import { celebrate } from './celebrate'
 import { sessionChartSvg } from './chart'
 import { ClaudeUsageConfig, DEFAULT_CONFIG, FORMAT_KEYS } from './config'
-import { loadSamples, project, recordSample, sessionSeries } from './history'
+import { clearSamples, loadSamples, project, recordSample, sessionSeries } from './history'
 import { claimEvents, detectEvents, detectResets, loadSnapshot, saveSnapshot, WindowKind, WindowSnapshot } from './events'
+import { ProviderState, stateFor } from './providerState'
 import { providersFor, ProviderId, ProviderUsage, UsageError, UsageProvider, UsageWindow } from './providers'
 import { sendWebhook, webhookBodies } from './webhook'
 
@@ -114,13 +115,6 @@ function sourceHtml (source: string): string {
 const pct = (w: UsageWindow): number => Math.max(0, Math.min(100, Math.round(w.percent)))
 const resetIn = (w: UsageWindow | null): string => w?.resetsAt ? fmtDuration(w.resetsAt.getTime() - Date.now()) : ''
 
-interface ProviderState {
-    usage: ProviderUsage | null
-    error: UsageError | Error | null
-    loading: boolean
-    lastAttemptAt: number
-    backoffUntil: number
-}
 
 /** The tightest model-specific window (anything other than session/weekly), if any. */
 function modelWindow (u: ProviderUsage): UsageWindow | null {
@@ -160,12 +154,7 @@ export class ClaudeUsageBar {
     }
 
     private state (p: UsageProvider): ProviderState {
-        let st = this.states.get(p.id)
-        if (!st) {
-            st = { usage: null, error: null, loading: false, lastAttemptAt: 0, backoffUntil: 0 }
-            this.states.set(p.id, st)
-        }
-        return st
+        return stateFor(this.states, p)
     }
 
     private isEnabled (p: UsageProvider, cfg = this.cfg): boolean {
@@ -324,8 +313,14 @@ export class ClaudeUsageBar {
         st.lastAttemptAt = Date.now()
         this.render()
         try {
-            const prev = st.usage?.windows ?? loadSnapshot(p.id)
+            // After a handover the stored snapshot and history are another login's: start them over.
+            // Kept until a fetch succeeds, which replaces the snapshot.
+            const prev = st.handover ? [] : st.usage?.windows ?? loadSnapshot(p.id)
+            if (st.handover) {
+                clearSamples(p.id)
+            }
             st.usage = await p.fetchUsage()
+            st.handover = false
             st.error = null
             recordSample(p.id, st.usage.session)
             this.handleEvents(p, prev, st.usage)
