@@ -3,6 +3,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { normalizeClaude } = require('../dist/providers/claude')
 const { normalizeCodex, jwtExpiry } = require('../dist/providers/codex')
+const { normalizeAgy } = require('../dist/providers/agy')
 
 test('claude: session, weekly and model-scoped windows', () => {
     const u = normalizeClaude({
@@ -135,4 +136,37 @@ test('codex: banked limit resets', () => {
     assert.equal(counts({ available_count: '' }), null)
     assert.equal(counts({ available_count: -1 }), null)
     assert.equal(normalizeCodex({}).resetCredits, null)
+})
+
+test('agy: Gemini group as session/weekly, other groups as model limits', () => {
+    const u = normalizeAgy({
+        status: 'SUCCESS',
+        command: { data: { groups: [
+            { name: 'Gemini Models', buckets: [
+                { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.75, reset_time: '2026-12-22T07:30:56Z' },
+                { id: 'gemini-5h', window: '5h', remaining_fraction: 0.3, reset_time: '2026-12-15T12:30:56Z' },
+            ] },
+            { name: 'Claude and GPT models', buckets: [
+                { id: '3p-weekly', window: 'weekly', remaining_fraction: 1 },
+                { id: '3p-5h', window: '5h', remaining_fraction: 0.4 },
+                { id: 'broken', window: '5h' },
+            ] },
+        ] } },
+    })
+    assert.equal(u.session.label, '5h')
+    assert.equal(u.session.percent, 70)
+    assert.equal(u.session.resetsAt.toISOString(), '2026-12-15T12:30:56.000Z')
+    assert.equal(u.weekly.label, '7d')
+    assert.equal(u.weekly.percent, 25)
+    assert.deepEqual(u.windows.map(w => w.title), ['Session (5h)', 'Weekly (Gemini)', 'Claude and GPT (7d)', 'Claude and GPT (5h)'])
+    assert.deepEqual(u.windows.slice(2).map(w => [w.label, w.percent, w.resetsAt]), [['Claude/GPT 7d', 0, null], ['Claude/GPT 5h', 60, null]])
+    assert.equal(u.extra, null)
+    assert.equal(u.resetCredits, null)
+})
+
+test('agy: no groups', () => {
+    const u = normalizeAgy({ status: 'SUCCESS', command: { data: {} } })
+    assert.equal(u.session, null)
+    assert.equal(u.weekly, null)
+    assert.deepEqual(u.windows, [])
 })

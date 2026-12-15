@@ -16,8 +16,8 @@ export const DEFAULT_TEMPLATE = `{
 export const TEMPLATE_KEYS: [key: string, description: string][] = [
     ['text', 'Message, e.g. ⚠️ Claude Session (5h) at 92% (≥ 90%)'],
     ['type', 'reset / threshold'],
-    ['provider', 'claude / codex'],
-    ['provider_name', 'Claude / Codex'],
+    ['provider', 'claude / codex / agy'],
+    ['provider_name', 'Claude / Codex / Antigravity'],
     ['window', 'Limit name, e.g. Session (5h)'],
     ['kind', 'session / weekly / model'],
     ['label', 'Short name, e.g. 5h / 7d / Sonnet'],

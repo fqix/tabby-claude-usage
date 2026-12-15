@@ -11,6 +11,8 @@ export interface ClaudeUsageConfig {
     showClaude: boolean
     /** Hidden automatically when ~/.codex/auth.json has no ChatGPT login. */
     showCodex: boolean
+    /** Hidden automatically when the Antigravity CLI (agy) is not installed. */
+    showAgy: boolean
     /** The one provider the status bar shows; switched by clicking its label in the bar. */
     barProvider: ProviderId
     /** Minutes between automatic refreshes. */
@@ -52,6 +54,7 @@ export const DEFAULT_CONFIG: ClaudeUsageConfig = {
     enabled: true,
     showClaude: true,
     showCodex: true,
+    showAgy: true,
     barProvider: 'claude',
     refreshInterval: 5,
     align: 'right',
@@ -94,6 +97,7 @@ export const FORMAT_KEYS: [key: string, description: string][] = [
 export const FORMAT_PLACEHOLDERS: [string, string][] = [
     ...FORMAT_KEYS.map(([k, d]): [string, string] => [`{${k}}`, `Claude: ${d}`]),
     ['{codex_session}, {codex_weekly}, …', 'Same keys with a codex_ prefix for Codex'],
+    ['{agy_session}, {agy_weekly}, …', 'Same keys with an agy_ prefix for Antigravity'],
     ['{claude_session}, …', 'Explicit claude_ prefix also works'],
     ['{updated}', 'Time since last refresh'],
 ]

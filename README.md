@@ -1,6 +1,6 @@
 # tabby-claude-usage
 
-A [Tabby](https://github.com/Eugeny/tabby) plugin that shows your **Claude** (Claude Code / claude.ai plan) and **Codex** (ChatGPT plan) usage limits in a status bar at the bottom of the window. Approach borrowed from [CodexBar](https://github.com/steipete/CodexBar)'s Claude and Codex providers.
+A [Tabby](https://github.com/Eugeny/tabby) plugin that shows your **Claude** (Claude Code / claude.ai plan) , **Codex** (ChatGPT plan) and **Antigravity** (`agy` CLI) usage limits in a status bar at the bottom of the window. Approach borrowed from [CodexBar](https://github.com/steipete/CodexBar)'s Claude and Codex providers.
 
 The status bar shows one provider at a time: click its label (e.g. `✳ Claude ▾`) to pick another provider, click anywhere else for details. The details include a chart of the current 5h session (from the samples taken at each refresh) with the projected pace until the reset, and the banked limit resets you can redeem (`available`, plus how many are `usable now` when that differs; for Claude also when the first one expires). The plugin only shows them: redeem a reset in Claude or Codex itself.
 
@@ -24,6 +24,12 @@ In Tabby: Settings → Plugins → search for `claude-usage` → Install, then r
 - Shows the 5h and weekly windows, model-specific limits (e.g. Codex Spark) and the credits balance.
 - Skipped automatically when there is no ChatGPT login. An expired login is not refreshed by the plugin; run `codex` to renew it.
 
+### Antigravity
+
+- Runs the Antigravity CLI's `agy usage --json` (`~/.gemini/bin/agy`, else `agy` on the login shell's `PATH`); the CLI uses its own login. No model request is sent.
+- The Gemini models group gives the session (5h) and weekly limits; the other groups (e.g. Claude and GPT models) show as model-specific limits.
+- Skipped automatically when the CLI is not installed. If `agy usage` fails, run `agy` to log in.
+
 ## Settings
 
 Settings → **AI Usage** (stored under `claudeUsage` in Tabby's `config.yaml`):
@@ -31,8 +37,8 @@ Settings → **AI Usage** (stored under `claudeUsage` in Tabby's `config.yaml`):
 | Key | Default | |
 | --- | --- | --- |
 | `enabled` | `true` | Show the status bar |
-| `showClaude` / `showCodex` | `true` | Enable each provider |
-| `barProvider` | `claude` | Provider shown in the bar (`claude` / `codex`); picked from the label in the bar |
+| `showClaude` / `showCodex` / `showAgy` | `true` | Enable each provider |
+| `barProvider` | `claude` | Provider shown in the bar (`claude` / `codex` / `agy`); picked from the label in the bar |
 | `align` | `right` | `left` / `right` |
 | `refreshInterval` | `5` | Minutes between refreshes |
 | `warnThreshold` / `criticalThreshold` | `70` / `90` | Yellow / red at this % |
@@ -49,14 +55,14 @@ Settings → **AI Usage** (stored under `claudeUsage` in Tabby's `config.yaml`):
 | `useCustomFormat` | `false` | Use `format` instead of the item toggles |
 | `format` | `''` | Custom template; replaces the item toggles when `useCustomFormat` is on |
 
-Format placeholders: `{session}` `{session_reset}` `{weekly}` `{weekly_reset}` `{model}` `{model_name}` `{model_reset}` `{extra}` `{plan}` (Claude; also as `{claude_…}`), the same keys with a `codex_` prefix for Codex, and `{updated}`.
+Format placeholders: `{session}` `{session_reset}` `{weekly}` `{weekly_reset}` `{model}` `{model_name}` `{model_reset}` `{extra}` `{plan}` (Claude; also as `{claude_…}`), the same keys with a `codex_` prefix for Codex and an `agy_` prefix for Antigravity, and `{updated}`.
 Example: `✳ {session} · {weekly} │ ◎ {codex_session} · {codex_weekly}`
 
 ## Webhooks
 
 Settings → AI Usage → **Webhook**: turn it on, paste the URL, write the JSON template, then choose the events. Each event is a rule:
 
-- **provider**: any / Claude / Codex
+- **provider**: any / Claude / Codex / Antigravity
 - **limit**: any (including model-specific limits) / Session (5h) / Weekly
 - **event**: *resets*, or *reaches* a percentage you choose
 

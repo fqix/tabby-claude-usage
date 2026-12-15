@@ -4,6 +4,7 @@ import { SettingsTabProvider } from 'tabby-settings'
 import { celebrate, EFFECTS } from './celebrate'
 import { ClaudeUsageConfig, FORMAT_PLACEHOLDERS } from './config'
 import { DEFAULT_RULES, EventRule, UsageEvent } from './events'
+import { PROVIDERS } from './providers'
 import { DEFAULT_TEMPLATE, eventMessage, sendWebhook, TEMPLATE_KEYS, webhookBodies } from './webhook'
 
 type FieldType = 'toggle' | 'number' | 'select' | 'text' | 'textarea'
@@ -41,7 +42,7 @@ const SECTIONS: Section[] = [
     {
         title: 'General',
         fields: [
-            { key: 'enabled', type: 'toggle', title: 'Show status bar', description: 'Claude / Codex subscription usage at the bottom of the window' },
+            { key: 'enabled', type: 'toggle', title: 'Show status bar', description: 'Claude / Codex / Antigravity subscription usage at the bottom of the window' },
             { key: 'align', type: 'select', title: 'Alignment', options: [['left', 'Left'], ['right', 'Right']], show: c => c.enabled },
             { key: 'refreshInterval', type: 'number', title: 'Refresh interval (minutes)', description: 'The usage endpoint is rate limited; 5 minutes or more is recommended', min: 1, max: 120, show: c => c.enabled },
         ],
@@ -53,6 +54,7 @@ const SECTIONS: Section[] = [
         fields: [
             { key: 'showClaude', type: 'toggle', title: 'Claude', description: 'Reads the Claude Code CLI login (~/.claude or macOS Keychain)' },
             { key: 'showCodex', type: 'toggle', title: 'Codex', description: 'Reads the Codex ChatGPT login (~/.codex/auth.json); skipped when not logged in' },
+            { key: 'showAgy', type: 'toggle', title: 'Antigravity', description: 'Runs `agy usage` (Antigravity CLI, ~/.gemini/bin/agy); skipped when not installed' },
         ],
     },
     {
@@ -240,7 +242,7 @@ export class ClaudeUsageSettingsTabComponent {
     placeholders = FORMAT_PLACEHOLDERS
     templateKeys = TEMPLATE_KEYS
     busy = false
-    ruleProviders = [['any', 'Any provider'], ['claude', 'Claude'], ['codex', 'Codex']]
+    ruleProviders = [['any', 'Any provider'], ['claude', 'Claude'], ['codex', 'Codex'], ['agy', 'Antigravity']]
     ruleWindows = [['any', 'any limit'], ['session', 'Session (5h)'], ['weekly', 'Weekly']]
     webhookResult = ''
     webhookFailed = false
@@ -302,14 +304,14 @@ export class ClaudeUsageSettingsTabComponent {
     async testWebhook (rule?: EventRule): Promise<void> {
         const cfg = this.cfg as ClaudeUsageConfig
         const r: EventRule = rule ?? { enabled: true, provider: 'claude', window: 'session', event: 'threshold', threshold: 90 }
-        const provider = r.provider === 'codex' ? 'codex' : 'claude'
+        const provider = PROVIDERS.find(p => p.id === r.provider)?.id ?? 'claude'
         const windows = { any: ['Session (5h)', '5h'], session: ['Session (5h)', '5h'], weekly: ['Weekly (all models)', '7d'], model: ['Weekly (Sonnet)', 'Sonnet'] }
         const [title, label] = windows[r.window] ?? windows.any
         const threshold = Number(r.threshold) || 90
         const sample: UsageEvent = {
             type: r.event,
             provider,
-            providerName: provider === 'codex' ? 'Codex' : 'Claude',
+            providerName: PROVIDERS.find(p => p.id === provider)!.name,
             window: { title, label, percent: r.event === 'reset' ? 0 : threshold, resetsAt: new Date(Date.now() + 2 * 3600 * 1000) },
             kind: r.window === 'any' ? 'session' : r.window,
             previousPercent: r.event === 'reset' ? Math.max(threshold, 80) : Math.max(threshold - 5, 0),

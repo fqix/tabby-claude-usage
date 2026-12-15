@@ -1,4 +1,4 @@
-export type ProviderId = 'claude' | 'codex'
+export type ProviderId = 'claude' | 'codex' | 'agy'
 
 export type UsageErrorKind = 'auth' | 'rateLimited' | 'server' | 'network' | 'credentials' | 'notConfigured'
 

@@ -161,7 +161,7 @@ export class ClaudeUsageBar {
     }
 
     private isEnabled (p: UsageProvider, cfg = this.cfg): boolean {
-        return p.id === 'claude' ? cfg.showClaude : cfg.showCodex
+        return { claude: cfg.showClaude, codex: cfg.showCodex, agy: cfg.showAgy }[p.id]
     }
 
     /** Enabled providers worth showing: a provider without credentials is hidden rather than shown as an error. */
