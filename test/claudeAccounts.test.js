@@ -4,19 +4,25 @@ const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const { keychainService, accountSlug } = require('../dist/providers/claudeAccounts')
-const { shellAssign } = require('../dist/providers/http')
+const { keychainService, accountSlug, claudeEnvDir } = require('../dist/providers/claudeAccounts')
+const { shellAssign, cliCommand } = require('../dist/providers/http')
 const { createClaudeProvider } = require('../dist/providers/claude')
 
-test('claude accounts: the default folder uses the unsuffixed Keychain service', () => {
-    assert.equal(keychainService('~/.claude', '/Users/u'), 'Claude Code-credentials')
-    assert.equal(keychainService('/Users/u/.claude/', '/Users/u'), 'Claude Code-credentials')
+test('claude accounts: ~/.claude is the login without CLAUDE_CONFIG_DIR', () => {
+    assert.equal(claudeEnvDir('~/.claude', '/h'), undefined)
+    assert.equal(claudeEnvDir('/h/.claude/', '/h'), undefined)
+    assert.equal(keychainService(undefined), 'Claude Code-credentials')
 })
 
-// The hash pins a POSIX path; Keychain items only exist on macOS.
-test('claude accounts: other folders get the first 8 hex chars of sha256(path)', { skip: process.platform === 'win32' }, () => {
+test('claude accounts: other folders keep CLAUDE_CONFIG_DIR as written, with only ~ expanded', () => {
+    assert.equal(claudeEnvDir('~/.claude-work/', '/h'), '/h/.claude-work/')
+    assert.equal(claudeEnvDir('/x/../h/.claude-work', '/h'), '/x/../h/.claude-work')
+})
+
+test('claude accounts: the Keychain suffix hashes CLAUDE_CONFIG_DIR verbatim', () => {
+    // Checked against Claude Code 2.1.348: `CLAUDE_CONFIG_DIR=<dir>/ claude auth status` is logged out.
     assert.equal(keychainService('/Users/singhible/.claude-account2'), 'Claude Code-credentials-7c92ff35')
-    assert.equal(keychainService('~/.claude-account2/', '/Users/singhible'), 'Claude Code-credentials-7c92ff35')
+    assert.notEqual(keychainService('/Users/singhible/.claude-account2/'), 'Claude Code-credentials-7c92ff35')
 })
 
 test('claude accounts: slugs are placeholder-safe and fall back to the folder name', () => {
@@ -26,6 +32,25 @@ test('claude accounts: slugs are placeholder-safe and fall back to the folder na
 
 test('claude accounts: shellAssign quotes spaces and single quotes', () => {
     assert.equal(shellAssign('CLAUDE_CONFIG_DIR', "/a b/it's"), "CLAUDE_CONFIG_DIR='/a b/it'\\''s'")
+})
+
+test('claude accounts: CLI env is set through env(1), which works in any login shell', () => {
+    assert.equal(cliCommand('claude -p /status', { CLAUDE_CONFIG_DIR: '/a b' }), "env CLAUDE_CONFIG_DIR='/a b' claude -p /status")
+    assert.equal(cliCommand('claude -p /status', undefined), 'claude -p /status')
+})
+
+test('claude accounts: the default login has the same key with or without configured accounts', () => {
+    const saved = process.env.CLAUDE_CONFIG_DIR
+    delete process.env.CLAUDE_CONFIG_DIR
+    try {
+        const { DEFAULT_CLAUDE_ACCOUNT } = require('../dist/providers/claudeAccounts')
+        const claudeProvider = createClaudeProvider(DEFAULT_CLAUDE_ACCOUNT, true)
+        const explicit = createClaudeProvider({ label: 'Claude', configDir: '~/.claude' }, true)
+        assert.equal(claudeProvider.key, explicit.key)
+        assert.equal(claudeProvider.key, path.resolve(os.homedir(), '.claude'))
+    } finally {
+        if (saved !== undefined) { process.env.CLAUDE_CONFIG_DIR = saved }
+    }
 })
 
 test('claude accounts: provider names and brands come from the label', () => {
@@ -110,5 +135,13 @@ test('provider state: another login under the same id starts fresh and is marked
 test('claude accounts: refreshing the ~/.claude login leaves CLAUDE_CONFIG_DIR unset', () => {
     assert.equal(refreshEnv('~/.claude', '/h'), undefined)
     assert.equal(refreshEnv('/h/.claude/', '/h'), undefined)
-    assert.deepEqual(refreshEnv('~/.claude-work', '/h'), { CLAUDE_CONFIG_DIR: path.resolve('/h', '.claude-work') })
+    assert.deepEqual(refreshEnv('~/.claude-work', '/h'), { CLAUDE_CONFIG_DIR: '/h/.claude-work' })
+})
+
+test('claude accounts: detection follows symlinked folders', { skip: process.platform === 'win32' }, async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-home-'))
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'cu-dotfiles-'))
+    fs.symlinkSync(target, path.join(home, '.claude-work'))
+    const found = await discoverClaudeAccounts(home, async () => true)
+    assert.deepEqual(found, [{ label: 'work', configDir: '~/.claude-work' }])
 })

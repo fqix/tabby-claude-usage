@@ -319,7 +319,12 @@ export class ClaudeUsageBar {
             if (st.handover) {
                 clearSamples(p.id)
             }
-            st.usage = await p.fetchUsage()
+            const usage = await p.fetchUsage()
+            // The id moved to another login while this fetch ran: its result belongs to the old one.
+            if (this.states.get(p.id) !== st) {
+                return
+            }
+            st.usage = usage
             st.handover = false
             st.error = null
             recordSample(p.id, st.usage.session)

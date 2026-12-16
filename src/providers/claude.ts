@@ -5,10 +5,11 @@
 // Read-only: never rewrites Claude Code's credentials, never redeems a limit reset.
 
 import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import { httpGet, retryAfterMs, runCli } from './http'
-import { accountLabel, accountSlug, DEFAULT_CLAUDE_ACCOUNT, keychainService, refreshEnv, resolveConfigDir } from './claudeAccounts'
+import { accountLabel, accountSlug, claudeEnvDir, DEFAULT_CLAUDE_ACCOUNT, keychainService, resolveConfigDir } from './claudeAccounts'
 import { ClaudeAccount, ExtraInfo, ProviderUsage, ResetCredits, UsageError, UsageProvider, UsageWindow } from './types'
 
 // `cedar_ember=1` asks for the banked limit resets (the API's name for that program), as Claude Code does.
@@ -103,12 +104,13 @@ function readKeychain (service: string): Promise<string> {
     })
 }
 
-async function loadCredentials (configDir: string, useEnvToken: boolean): Promise<Credentials> {
+/** Credentials for the login Claude Code uses with this CLAUDE_CONFIG_DIR (undefined: not set). */
+async function loadCredentials (envDir: string | undefined, useEnvToken: boolean): Promise<Credentials> {
     const envToken = useEnvToken ? process.env.CLAUDE_USAGE_OAUTH_TOKEN : undefined
     if (envToken) {
         return { accessToken: envToken, expiresAt: null, subscriptionType: null, source: 'env' }
     }
-    const file = path.join(configDir, '.credentials.json')
+    const file = path.join(envDir ?? path.join(os.homedir(), '.claude'), '.credentials.json')
     try {
         const creds = parseCredentials(await fs.promises.readFile(file, 'utf-8'), file)
         // Prefer the file unless it's expired and the Keychain may hold a newer token.
@@ -120,7 +122,7 @@ async function loadCredentials (configDir: string, useEnvToken: boolean): Promis
             throw e
         }
     }
-    return parseCredentials(await readKeychain(keychainService(configDir)), 'Keychain')
+    return parseCredentials(await readKeychain(keychainService(envDir)), 'Keychain')
 }
 
 let cachedCliVersion: string | null = null
@@ -224,12 +226,12 @@ export function normalizeClaude (raw: RawUsage, now: number = Date.now()): Pick<
     return { session, weekly, windows, extra, resetCredits: toResetCredits(raw.cedar_ember, now) }
 }
 
-/** Fetch usage for the login in `configDir`; `refresh` runs the CLI to renew an expired token. */
-async function fetchClaudeUsage (configDir: string, useEnvToken: boolean, refresh: () => Promise<void>): Promise<ProviderUsage> {
-    let creds = await loadCredentials(configDir, useEnvToken)
+/** Fetch usage for the login at `envDir` (see loadCredentials); `refresh` runs the CLI to renew an expired token. */
+async function fetchClaudeUsage (envDir: string | undefined, useEnvToken: boolean, refresh: () => Promise<void>): Promise<ProviderUsage> {
+    let creds = await loadCredentials(envDir, useEnvToken)
     if (isExpired(creds) && creds.source !== 'env') {
         await refresh()
-        creds = await loadCredentials(configDir, useEnvToken)
+        creds = await loadCredentials(envDir, useEnvToken)
     }
     if (isExpired(creds)) {
         throw new UsageError('auth', 'Claude OAuth token expired. Run `claude` once to refresh it.')
@@ -269,10 +271,8 @@ async function fetchClaudeUsage (configDir: string, useEnvToken: boolean, refres
  * CLAUDE_CONFIG_DIR and CLAUDE_USAGE_OAUTH_TOKEN from Tabby's environment.
  */
 export function createClaudeProvider (account: ClaudeAccount, primary: boolean): UsageProvider {
-    const isDefault = account === DEFAULT_CLAUDE_ACCOUNT
-    const configDir = (): string => isDefault && process.env.CLAUDE_CONFIG_DIR
-        ? process.env.CLAUDE_CONFIG_DIR
-        : resolveConfigDir(account.configDir)
+    // CLAUDE_CONFIG_DIR as Claude Code sees it for this login; it names the Keychain item.
+    const envDir = account === DEFAULT_CLAUDE_ACCOUNT ? process.env.CLAUDE_CONFIG_DIR || undefined : claudeEnvDir(account.configDir)
 
     // Claude Code only refreshes its OAuth token when the CLI runs. `claude -p /status` makes the CLI
     // load (and refresh) the folder's credentials without sending a model request. Throttled per account.
@@ -282,7 +282,7 @@ export function createClaudeProvider (account: ClaudeAccount, primary: boolean):
             return
         }
         lastDelegatedRefresh = Date.now()
-        await runCli('claude -p /status', 45000, isDefault ? undefined : refreshEnv(configDir()))
+        await runCli('claude -p /status', 45000, envDir === undefined ? undefined : { CLAUDE_CONFIG_DIR: envDir })
     }
 
     const label = accountLabel(account)
@@ -291,8 +291,9 @@ export function createClaudeProvider (account: ClaudeAccount, primary: boolean):
         name: label === 'Claude' ? 'Claude' : `Claude · ${label}`,
         brand: `✳ ${label}`,
         color: '#d97757',
-        key: isDefault ? undefined : resolveConfigDir(account.configDir),
-        fetchUsage: () => fetchClaudeUsage(configDir(), primary, refresh),
+        // The same login keeps its state whether or not accounts are configured.
+        key: resolveConfigDir(envDir ?? '~/.claude'),
+        fetchUsage: () => fetchClaudeUsage(envDir, primary, refresh),
     }
 }
 

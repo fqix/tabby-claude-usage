@@ -21,7 +21,7 @@ In Tabby: Settings → Plugins → search for `claude-usage` → Install, then r
 
 If you run more than one Claude Code login, each with its own config folder (`CLAUDE_CONFIG_DIR=~/.claude-work claude`), list them in Settings → AI Usage → **Claude accounts**, or press **Detect accounts** to add every logged-in `~/.claude` and `~/.claude-*` folder. Each account shows up in the provider switcher with its own history, celebrations and webhook events.
 
-For a folder other than `~/.claude`, Claude Code keeps the login in `<folder>/.credentials.json` or, on macOS, in the Keychain item `Claude Code-credentials-<first 8 hex chars of sha256(folder path)>`. An expired token is renewed by running `claude -p /status` with that account's `CLAUDE_CONFIG_DIR`. Detection only checks that a login exists; it does not read it.
+For a folder other than `~/.claude`, Claude Code keeps the login in `<folder>/.credentials.json` or, on macOS, in the Keychain item `Claude Code-credentials-<first 8 hex chars of sha256($CLAUDE_CONFIG_DIR)>`. The hash is of the value exactly as you set it, so enter the folder the way you write it in `CLAUDE_CONFIG_DIR` (`~` is expanded; a trailing slash counts). `~/.claude` stands for the default login, used without `CLAUDE_CONFIG_DIR`. An expired token is renewed by running `claude -p /status` with that account's `CLAUDE_CONFIG_DIR`. Detection only checks that a login exists; it does not read it.
 
 ### Codex
 

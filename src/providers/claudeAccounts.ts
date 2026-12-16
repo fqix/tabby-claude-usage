@@ -1,6 +1,7 @@
 // Several Claude Code logins, one per config folder (CLAUDE_CONFIG_DIR).
-// Claude Code keeps the login for ~/.claude under the Keychain service "Claude Code-credentials" and,
-// for any other folder, under "Claude Code-credentials-<first 8 hex chars of sha256(folder)>".
+// Without CLAUDE_CONFIG_DIR, Claude Code keeps the login under the Keychain service "Claude Code-credentials".
+// With it set (to any folder, even ~/.claude), the service is "Claude Code-credentials-<first 8 hex chars of
+// sha256(CLAUDE_CONFIG_DIR as written)>": a trailing slash or a relative path gives another item.
 
 import * as crypto from 'crypto'
 import * as fs from 'fs'
@@ -19,12 +20,23 @@ export function resolveConfigDir (dir: string, home: string = os.homedir()): str
     return path.resolve(expanded)
 }
 
-export function keychainService (configDir: string, home: string = os.homedir()): string {
-    const resolved = resolveConfigDir(configDir, home)
-    if (resolved === path.resolve(home, '.claude')) {
+/**
+ * CLAUDE_CONFIG_DIR for an account's folder, as the shell would pass it: a leading `~` expanded, the rest as
+ * written. Undefined for ~/.claude, which is the login Claude Code uses without CLAUDE_CONFIG_DIR.
+ */
+export function claudeEnvDir (configDir: string, home: string = os.homedir()): string | undefined {
+    if (resolveConfigDir(configDir, home) === path.resolve(home, '.claude')) {
+        return undefined
+    }
+    return configDir === '~' || configDir.startsWith('~/') ? home + configDir.slice(1) : configDir
+}
+
+/** The Keychain service for a CLAUDE_CONFIG_DIR value (undefined: not set). */
+export function keychainService (envDir: string | undefined): string {
+    if (envDir === undefined) {
         return KEYCHAIN_SERVICE
     }
-    return `${KEYCHAIN_SERVICE}-${crypto.createHash('sha256').update(resolved).digest('hex').slice(0, 8)}`
+    return `${KEYCHAIN_SERVICE}-${crypto.createHash('sha256').update(envDir).digest('hex').slice(0, 8)}`
 }
 
 const slugify = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
@@ -50,16 +62,17 @@ export async function hasClaudeLogin (dir: string): Promise<boolean> {
     }
     // Without -w, `security` looks the item up by its attributes and prints no password.
     return new Promise(resolve => {
-        execFile('/usr/bin/security', ['find-generic-password', '-s', keychainService(dir)], { timeout: 10000 }, err => resolve(!err))
+        execFile('/usr/bin/security', ['find-generic-password', '-s', keychainService(claudeEnvDir(dir))], { timeout: 10000 }, err => resolve(!err))
     })
 }
 
 /** Logged-in `~/.claude` and `~/.claude-*` folders: `.claude` first, then by name. */
 export async function discoverClaudeAccounts (home: string = os.homedir(), hasLogin: (dir: string) => Promise<boolean> = hasClaudeLogin): Promise<ClaudeAccount[]> {
-    const entries = await fs.promises.readdir(home, { withFileTypes: true })
-    const names = entries
-        .filter(e => e.isDirectory() && (e.name === '.claude' || e.name.startsWith('.claude-')))
-        .map(e => e.name)
+    const candidates = (await fs.promises.readdir(home)).filter(name => name === '.claude' || name.startsWith('.claude-'))
+    // stat follows symlinks, e.g. a ~/.claude-work linked from a dotfiles repo.
+    const isDir = async (name: string): Promise<boolean> => (await fs.promises.stat(path.join(home, name)).catch(() => null))?.isDirectory() ?? false
+    const names = (await Promise.all(candidates.map(async name => await isDir(name) ? name : null)))
+        .filter((name): name is string => !!name)
         .sort((a, b) => a === '.claude' ? -1 : b === '.claude' ? 1 : a.localeCompare(b))
     const found: ClaudeAccount[] = []
     for (const name of names) {
@@ -72,6 +85,6 @@ export async function discoverClaudeAccounts (home: string = os.homedir(), hasLo
 
 /** Environment for the CLI refresh: none for ~/.claude, whose login Claude Code keeps without CLAUDE_CONFIG_DIR. */
 export function refreshEnv (configDir: string, home: string = os.homedir()): Record<string, string> | undefined {
-    const resolved = resolveConfigDir(configDir, home)
-    return resolved === path.resolve(home, '.claude') ? undefined : { CLAUDE_CONFIG_DIR: resolved }
+    const envDir = claudeEnvDir(configDir, home)
+    return envDir === undefined ? undefined : { CLAUDE_CONFIG_DIR: envDir }
 }
