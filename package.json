@@ -1,6 +1,6 @@
 {
   "name": "tabby-claude-usage",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Show Claude Code, Codex and Antigravity subscription usage limits in a Tabby status bar",
   "repository": {
     "type": "git",
