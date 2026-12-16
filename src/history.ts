@@ -23,6 +23,14 @@ export function loadSamples (id: ProviderId): Sample[] {
     return Array.isArray(list) ? list.filter(s => Array.isArray(s) && s.length === 2) : []
 }
 
+export function clearSamples (id: ProviderId): void {
+    try {
+        const all = readAll()
+        delete all[id]
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(all))
+    } catch { }
+}
+
 export function recordSample (id: ProviderId, session: UsageWindow | null, now = Date.now()): void {
     if (!session) { return }
     try {

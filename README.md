@@ -15,7 +15,13 @@ In Tabby: Settings → Plugins → search for `claude-usage` → Install, then r
 - Reads Claude Code's OAuth login (read-only): `~/.claude/.credentials.json` (Linux / Windows, or `$CLAUDE_CONFIG_DIR`), and on macOS the Keychain item `Claude Code-credentials`.
 - Calls `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1` (`anthropic-beta: oauth-2025-04-20`). `cedar_ember=1` asks for the banked limit resets; the server reports them only to Claude Code, so the request carries Claude Code's `User-Agent` (`claude-cli/<version> (external, cli)`).
 - If the token has expired, runs `claude -p /status` (throttled to once per 5 min) so the CLI renews its own token. No model request is sent.
-- Override the token with the `CLAUDE_USAGE_OAUTH_TOKEN` env var if needed.
+- Override the token with the `CLAUDE_USAGE_OAUTH_TOKEN` env var if needed (first account only).
+
+### Multiple Claude accounts
+
+If you run more than one Claude Code login, each with its own config folder (`CLAUDE_CONFIG_DIR=~/.claude-work claude`), list them in Settings → AI Usage → **Claude accounts**, or press **Detect accounts** to add every logged-in `~/.claude` and `~/.claude-*` folder. Each account shows up in the provider switcher with its own history, celebrations and webhook events.
+
+For a folder other than `~/.claude`, Claude Code keeps the login in `<folder>/.credentials.json` or, on macOS, in the Keychain item `Claude Code-credentials-<first 8 hex chars of sha256($CLAUDE_CONFIG_DIR)>`. The hash is of the value exactly as you set it, so enter the folder the way you write it in `CLAUDE_CONFIG_DIR` (`~` is expanded; a trailing slash counts). `~/.claude` stands for the default login, used without `CLAUDE_CONFIG_DIR`. An expired token is renewed by running `claude -p /status` with that account's `CLAUDE_CONFIG_DIR`. Detection only checks that a login exists; it does not read it.
 
 ### Codex
 
@@ -38,7 +44,8 @@ Settings → **AI Usage** (stored under `claudeUsage` in Tabby's `config.yaml`):
 | --- | --- | --- |
 | `enabled` | `true` | Show the status bar |
 | `showClaude` / `showCodex` / `showAgy` | `true` | Enable each provider |
-| `barProvider` | `claude` | Provider shown in the bar (`claude` / `codex` / `agy`); picked from the label in the bar |
+| `claudeAccounts` | `[]` | Claude logins as `{ label, configDir }`; empty uses the default login |
+| `barProvider` | `claude` | Provider shown in the bar (`claude` / `claude:<account>` / `codex` / `agy`); picked from the label in the bar |
 | `align` | `right` | `left` / `right` |
 | `refreshInterval` | `5` | Minutes between refreshes |
 | `warnThreshold` / `criticalThreshold` | `70` / `90` | Yellow / red at this % |
@@ -55,7 +62,7 @@ Settings → **AI Usage** (stored under `claudeUsage` in Tabby's `config.yaml`):
 | `useCustomFormat` | `false` | Use `format` instead of the item toggles |
 | `format` | `''` | Custom template; replaces the item toggles when `useCustomFormat` is on |
 
-Format placeholders: `{session}` `{session_reset}` `{weekly}` `{weekly_reset}` `{model}` `{model_name}` `{model_reset}` `{extra}` `{plan}` (Claude; also as `{claude_…}`), the same keys with a `codex_` prefix for Codex and an `agy_` prefix for Antigravity, and `{updated}`.
+Format placeholders: `{session}` `{session_reset}` `{weekly}` `{weekly_reset}` `{model}` `{model_name}` `{model_reset}` `{extra}` `{plan}` (Claude; also as `{claude_…}`), the same keys with a `codex_` prefix for Codex and an `agy_` prefix for Antigravity, and `{updated}`. Claude accounts after the first use their label: `{claude_work_session}`.
 Example: `✳ {session} · {weekly} │ ◎ {codex_session} · {codex_weekly}`
 
 ## Webhooks

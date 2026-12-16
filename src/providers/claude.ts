@@ -1,5 +1,6 @@
 // Claude provider, modeled on CodexBar's Claude OAuth provider:
-//   credentials: ~/.claude/.credentials.json, then macOS Keychain "Claude Code-credentials"
+//   credentials: <config folder>/.credentials.json, then macOS Keychain "Claude Code-credentials[-<hash>]"
+//   (one provider per config folder, see claudeAccounts.ts)
 //   endpoint:    GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1  (anthropic-beta: oauth-2025-04-20)
 // Read-only: never rewrites Claude Code's credentials, never redeems a limit reset.
 
@@ -8,9 +9,9 @@ import * as os from 'os'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import { httpGet, retryAfterMs, runCli } from './http'
-import { ExtraInfo, ProviderUsage, ResetCredits, UsageError, UsageProvider, UsageWindow } from './types'
+import { accountLabel, accountSlug, claudeEnvDir, DEFAULT_CLAUDE_ACCOUNT, keychainService, resolveConfigDir } from './claudeAccounts'
+import { ClaudeAccount, ExtraInfo, ProviderUsage, ResetCredits, UsageError, UsageProvider, UsageWindow } from './types'
 
-const KEYCHAIN_SERVICE = 'Claude Code-credentials'
 // `cedar_ember=1` asks for the banked limit resets (the API's name for that program), as Claude Code does.
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage?cedar_ember=1'
 const BETA_HEADER = 'oauth-2025-04-20'
@@ -66,10 +67,6 @@ interface RawUsage {
     cedar_ember?: RawResets | null
 }
 
-function claudeConfigDir (): string {
-    return process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude')
-}
-
 const isExpired = (creds: Credentials): boolean => !!creds.expiresAt && creds.expiresAt < Date.now() + 60 * 1000
 
 function parseCredentials (raw: string, source: string): Credentials {
@@ -91,13 +88,13 @@ function parseCredentials (raw: string, source: string): Credentials {
     }
 }
 
-function readKeychain (): Promise<string> {
+function readKeychain (service: string): Promise<string> {
     return new Promise((resolve, reject) => {
         if (process.platform !== 'darwin') {
             reject(new UsageError('credentials', 'Claude credentials not found (~/.claude/.credentials.json missing).'))
             return
         }
-        execFile('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w'], { timeout: 30000 }, (err, stdout) => {
+        execFile('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], { timeout: 30000 }, (err, stdout) => {
             if (err) {
                 reject(new UsageError('credentials', 'Cannot read Claude Code credentials from Keychain. Run `claude` and log in, then allow Keychain access.'))
                 return
@@ -107,12 +104,13 @@ function readKeychain (): Promise<string> {
     })
 }
 
-async function loadCredentials (): Promise<Credentials> {
-    const envToken = process.env.CLAUDE_USAGE_OAUTH_TOKEN
+/** Credentials for the login Claude Code uses with this CLAUDE_CONFIG_DIR (undefined: not set). */
+async function loadCredentials (envDir: string | undefined, useEnvToken: boolean): Promise<Credentials> {
+    const envToken = useEnvToken ? process.env.CLAUDE_USAGE_OAUTH_TOKEN : undefined
     if (envToken) {
         return { accessToken: envToken, expiresAt: null, subscriptionType: null, source: 'env' }
     }
-    const file = path.join(claudeConfigDir(), '.credentials.json')
+    const file = path.join(envDir ?? path.join(os.homedir(), '.claude'), '.credentials.json')
     try {
         const creds = parseCredentials(await fs.promises.readFile(file, 'utf-8'), file)
         // Prefer the file unless it's expired and the Keychain may hold a newer token.
@@ -124,7 +122,7 @@ async function loadCredentials (): Promise<Credentials> {
             throw e
         }
     }
-    return parseCredentials(await readKeychain(), 'Keychain')
+    return parseCredentials(await readKeychain(keychainService(envDir)), 'Keychain')
 }
 
 let cachedCliVersion: string | null = null
@@ -136,16 +134,6 @@ async function detectCliVersion (): Promise<string> {
     return cachedCliVersion
 }
 
-// Claude Code only refreshes its OAuth token when the CLI runs. `claude -p /status` makes the CLI
-// load (and refresh) its credentials without sending a model request. Throttled to once per 5 min.
-let lastDelegatedRefresh = 0
-async function delegatedRefresh (): Promise<void> {
-    if (Date.now() - lastDelegatedRefresh < DELEGATED_REFRESH_COOLDOWN_MS) {
-        return
-    }
-    lastDelegatedRefresh = Date.now()
-    await runCli('claude -p /status', 45000)
-}
 
 function toWindow (w: RawWindow | null | undefined, title: string, label: string): UsageWindow | null {
     if (typeof w?.utilization !== 'number') {
@@ -238,11 +226,12 @@ export function normalizeClaude (raw: RawUsage, now: number = Date.now()): Pick<
     return { session, weekly, windows, extra, resetCredits: toResetCredits(raw.cedar_ember, now) }
 }
 
-async function fetchClaudeUsage (): Promise<ProviderUsage> {
-    let creds = await loadCredentials()
+/** Fetch usage for the login at `envDir` (see loadCredentials); `refresh` runs the CLI to renew an expired token. */
+async function fetchClaudeUsage (envDir: string | undefined, useEnvToken: boolean, refresh: () => Promise<void>): Promise<ProviderUsage> {
+    let creds = await loadCredentials(envDir, useEnvToken)
     if (isExpired(creds) && creds.source !== 'env') {
-        await delegatedRefresh()
-        creds = await loadCredentials()
+        await refresh()
+        creds = await loadCredentials(envDir, useEnvToken)
     }
     if (isExpired(creds)) {
         throw new UsageError('auth', 'Claude OAuth token expired. Run `claude` once to refresh it.')
@@ -276,10 +265,36 @@ async function fetchClaudeUsage (): Promise<ProviderUsage> {
     throw new UsageError('server', `Claude usage HTTP ${res.status}: ${res.body.slice(0, 200)}`)
 }
 
-export const claudeProvider: UsageProvider = {
-    id: 'claude',
-    name: 'Claude',
-    brand: '✳ Claude',
-    color: '#d97757',
-    fetchUsage: fetchClaudeUsage,
+/**
+ * A provider for one Claude Code login. The primary one keeps the id `claude`; others are `claude:<slug>`.
+ * Without configured accounts the primary provider is DEFAULT_CLAUDE_ACCOUNT, which still honours
+ * CLAUDE_CONFIG_DIR and CLAUDE_USAGE_OAUTH_TOKEN from Tabby's environment.
+ */
+export function createClaudeProvider (account: ClaudeAccount, primary: boolean): UsageProvider {
+    // CLAUDE_CONFIG_DIR as Claude Code sees it for this login; it names the Keychain item.
+    const envDir = account === DEFAULT_CLAUDE_ACCOUNT ? process.env.CLAUDE_CONFIG_DIR || undefined : claudeEnvDir(account.configDir)
+
+    // Claude Code only refreshes its OAuth token when the CLI runs. `claude -p /status` makes the CLI
+    // load (and refresh) the folder's credentials without sending a model request. Throttled per account.
+    let lastDelegatedRefresh = 0
+    const refresh = async (): Promise<void> => {
+        if (Date.now() - lastDelegatedRefresh < DELEGATED_REFRESH_COOLDOWN_MS) {
+            return
+        }
+        lastDelegatedRefresh = Date.now()
+        await runCli('claude -p /status', 45000, envDir === undefined ? undefined : { CLAUDE_CONFIG_DIR: envDir })
+    }
+
+    const label = accountLabel(account)
+    return {
+        id: primary ? 'claude' : `claude:${accountSlug(account)}`,
+        name: label === 'Claude' ? 'Claude' : `Claude · ${label}`,
+        brand: `✳ ${label}`,
+        color: '#d97757',
+        // The same login keeps its state whether or not accounts are configured.
+        key: resolveConfigDir(envDir ?? '~/.claude'),
+        fetchUsage: () => fetchClaudeUsage(envDir, primary, refresh),
+    }
 }
+
+export const claudeProvider: UsageProvider = createClaudeProvider(DEFAULT_CLAUDE_ACCOUNT, true)
