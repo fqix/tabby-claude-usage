@@ -114,10 +114,10 @@ TABBY_PLUGINS=$(pwd) /Applications/Tabby.app/Contents/MacOS/Tabby   # run with t
 
 CI ([ci.yml](.github/workflows/ci.yml)) builds and runs the tests on every push to `main` and every pull request (Linux, macOS, Windows).
 
-Releases are published from a local machine, in an interactive terminal (logged in with `npm login`; without a terminal `npm publish` fails with `EOTP` instead of waiting for 2FA):
+Releases are published from a local machine, in an interactive terminal (logged in with `npm login`; without a terminal, or with its output piped, `npm publish` fails with `EOTP` instead of waiting for 2FA):
 
 ```bash
 npm run release -- patch   # or minor / major / x.y.z
 ```
 
-This bumps the version (`chore(release): x.y.z` commit + `vX.Y.Z` tag), runs the tests, publishes to npm (2FA is confirmed in the browser), pushes the commit and tag, and creates the GitHub release (with `gh`) from the `feat` / `fix` commits since the previous tag.
+This bumps the version (`chore(release): x.y.z` commit + `vX.Y.Z` tag), runs the tests, publishes to npm (2FA is confirmed in the browser), pushes the commit and tag, and creates the GitHub release (with `gh`) with GitHub's generated notes: the pull requests merged since the previous release and their authors. Commits pushed straight to `main` are only in the compare link.
