@@ -351,7 +351,8 @@ export class ClaudeUsageSettingsTabComponent {
 
     action (id: 'previewCelebration' | 'testWebhook'): void {
         if (id === 'previewCelebration') {
-            celebrate(this.cfg.celebrateEffect, '🎉 Session (5h) reset')
+            const providers = providersFor(this.cfg.claudeAccounts)
+            celebrate(this.cfg.celebrateEffect, providers.find(p => p.id === this.cfg.barProvider) ?? providers[0], '🎉 Session (5h) reset')
         } else {
             void this.testWebhook()
         }

@@ -351,7 +351,7 @@ export class ClaudeUsageBar {
 
         const resets = detectResets(prev, u.windows, minPercent)
         if (cfg.celebrateResets && resets.length) {
-            celebrate(cfg.celebrateEffect, `🎉 ${p.name} ${resets.map(w => w.title).join(', ')} reset`)
+            celebrate(cfg.celebrateEffect, p, `🎉 ${resets.map(w => w.title).join(', ')} reset`)
         }
 
         if (!cfg.webhookEnabled || !cfg.webhookUrl.trim()) { return }

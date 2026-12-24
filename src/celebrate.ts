@@ -1,5 +1,8 @@
 // Full-window celebration overlay shown when a usage limit resets (detection is in events.ts).
-// One canvas runner (sizing, message, teardown, reduced motion) plus pluggable particle effects.
+// One canvas runner (sizing, message, teardown, reduced motion) plus pluggable particle effects,
+// colored after the provider whose limit reset.
+
+import { UsageProvider } from './providers/types'
 
 export type EffectId = 'fireworks' | 'confetti' | 'balloons' | 'emoji' | 'random'
 
@@ -21,11 +24,26 @@ interface Effect {
 const rand = (min: number, max: number): number => min + Math.random() * (max - min)
 const pick = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)]
 const GRAVITY = 0.06
-const PALETTE = ['#e5534b', '#d4a72c', '#57ab5a', '#539bf5', '#b083f0', '#f69d50', '#ec6cb9']
 
-function fireworksEffect (): Effect {
-    interface Rocket { x: number, y: number, vy: number, targetY: number, hue: number }
-    interface Spark { x: number, y: number, vx: number, vy: number, hue: number, life: number, decay: number }
+const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+
+type Brand = Pick<UsageProvider, 'brand' | 'color'>
+
+/** The brand with its symbol as text: "✳" could otherwise be drawn as a color emoji. */
+const brandText = (brand: string): string => brand.replace(' ', '\uFE0E ')
+
+/** Mostly the brand color (`#rrggbb`), with some lighter tints and white. */
+function brandPalette (color: string): string[] {
+    const tint = (white: number): string =>
+        `rgb(${[1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16)).map(c => Math.round(c + (255 - c) * white)).join(',')})`
+    return [color, color, color, tint(0.35), tint(0.65), '#fff']
+}
+
+function fireworksEffect ({ color }: Brand): Effect {
+    interface Rocket { x: number, y: number, vy: number, targetY: number }
+    interface Spark { x: number, y: number, vx: number, vy: number, color: string, life: number, decay: number }
+    // Without the palest tints: fading trails of them look gray and drown the brand color.
+    const palette = brandPalette(color).slice(0, 4)
     const rockets: Rocket[] = []
     const sparks: Spark[] = []
     let nextLaunch = 0
@@ -37,7 +55,7 @@ function fireworksEffect (): Effect {
             const speed = rand(1.5, 4.5)
             sparks.push({
                 x: r.x, y: r.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-                hue: r.hue + rand(-20, 20), life: 1, decay: rand(0.012, 0.024),
+                color: pick(palette), life: 1, decay: rand(0.012, 0.024),
             })
         }
     }
@@ -45,7 +63,7 @@ function fireworksEffect (): Effect {
         trails: true,
         frame (ctx, w, h, emitting, now) {
             if (emitting && now >= nextLaunch) {
-                rockets.push({ x: w * rand(0.15, 0.85), y: h, vy: -(h / 90) * rand(0.85, 1.15), targetY: h * rand(0.15, 0.5), hue: rand(0, 360) })
+                rockets.push({ x: w * rand(0.15, 0.85), y: h, vy: -(h / 90) * rand(0.85, 1.15), targetY: h * rand(0.15, 0.5) })
                 nextLaunch = now + rand(180, 500)
             }
             ctx.globalCompositeOperation = 'lighter'
@@ -53,7 +71,7 @@ function fireworksEffect (): Effect {
                 const r = rockets[i]
                 r.y += r.vy
                 r.vy += GRAVITY
-                ctx.fillStyle = `hsl(${r.hue},100%,75%)`
+                ctx.fillStyle = color
                 ctx.fillRect(r.x - 1.5, r.y - 1.5, 3, 3)
                 if (r.y <= r.targetY || r.vy >= 0) {
                     explode(r)
@@ -71,23 +89,26 @@ function fireworksEffect (): Effect {
                     sparks.splice(i, 1)
                     continue
                 }
-                ctx.fillStyle = `hsla(${s.hue},100%,62%,${s.life})`
+                ctx.globalAlpha = s.life
+                ctx.fillStyle = s.color
                 ctx.beginPath()
                 ctx.arc(s.x, s.y, 2, 0, Math.PI * 2)
                 ctx.fill()
             }
+            ctx.globalAlpha = 1
             return rockets.length > 0 || sparks.length > 0
         },
     }
 }
 
 /** Two cannons in the bottom corners, then a light shower from the top. */
-function confettiEffect (): Effect {
+function confettiEffect ({ color }: Brand): Effect {
     interface Piece { x: number, y: number, vx: number, vy: number, rot: number, vr: number, size: number, color: string, wobble: number }
+    const palette = brandPalette(color)
     const pieces: Piece[] = []
     let fired = false
     const piece = (x: number, y: number, vx: number, vy: number): Piece => ({
-        x, y, vx, vy, rot: rand(0, Math.PI * 2), vr: rand(-0.2, 0.2), size: rand(6, 11), color: pick(PALETTE), wobble: rand(0, Math.PI * 2),
+        x, y, vx, vy, rot: rand(0, Math.PI * 2), vr: rand(-0.2, 0.2), size: rand(6, 11), color: pick(palette), wobble: rand(0, Math.PI * 2),
     })
     return {
         frame (ctx, w, h, emitting) {
@@ -131,15 +152,16 @@ function confettiEffect (): Effect {
 }
 
 /** Balloons drifting up from the bottom edge. */
-function balloonsEffect (): Effect {
+function balloonsEffect ({ color }: Brand): Effect {
     interface Balloon { x: number, y: number, vy: number, r: number, color: string, phase: number, sway: number }
+    const palette = brandPalette(color)
     const balloons: Balloon[] = []
     let next = 0
     return {
         frame (ctx, w, h, emitting, now) {
             if (emitting && now >= next) {
                 const r = rand(18, 30)
-                balloons.push({ x: rand(0.05, 0.95) * w, y: h + r * 2, vy: rand(2.6, 4.6), r, color: pick(PALETTE), phase: rand(0, Math.PI * 2), sway: rand(0.4, 1.2) })
+                balloons.push({ x: rand(0.05, 0.95) * w, y: h + r * 2, vy: rand(2.6, 4.6), r, color: pick(palette), phase: rand(0, Math.PI * 2), sway: rand(0.4, 1.2) })
                 next = now + rand(90, 220)
             }
             for (let i = balloons.length - 1; i >= 0; i--) {
@@ -178,10 +200,11 @@ function balloonsEffect (): Effect {
     }
 }
 
-/** Party emoji falling from the top. */
-function emojiEffect (): Effect {
+/** Party emoji falling from the top, mixed with the provider's symbol. */
+function emojiEffect ({ brand, color }: Brand): Effect {
     interface Drop { x: number, y: number, vy: number, rot: number, vr: number, size: number, char: string }
-    const chars = ['🎉', '🥳', '🎊', '✨', '🚀', '💯', '⭐']
+    const symbol = brandText(brand).split(' ')[0]
+    const chars = [symbol, symbol, symbol, '🎉', '🥳', '🎊', '✨', '🚀', '💯', '⭐']
     const drops: Drop[] = []
     let next = 0
     return {
@@ -204,7 +227,8 @@ function emojiEffect (): Effect {
                 ctx.save()
                 ctx.translate(d.x, d.y)
                 ctx.rotate(d.rot)
-                ctx.font = `${d.size}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`
+                ctx.font = d.char === symbol ? `${d.size}px ${FONT}` : `${d.size}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`
+                ctx.fillStyle = color
                 ctx.fillText(d.char, 0, 0)
                 ctx.restore()
             }
@@ -213,35 +237,104 @@ function emojiEffect (): Effect {
     }
 }
 
-const FACTORIES: Record<Exclude<EffectId, 'random'>, () => Effect> = {
+const FACTORIES: Record<Exclude<EffectId, 'random'>, (brand: Brand) => Effect> = {
     fireworks: fireworksEffect,
     confetti: confettiEffect,
     balloons: balloonsEffect,
     emoji: emojiEffect,
 }
 
-/** Full-window `effect` with `message` in the middle; pointer events pass through. Ignored while one is running. */
-export function celebrate (effect: EffectId, message: string, durationMs = 4500): void {
-    if (document.getElementById('claude-usage-celebration')) { return }
-    const id = effect !== 'random' && effect in FACTORIES ? effect : pick(Object.keys(FACTORIES)) as keyof typeof FACTORIES
-    const fx = FACTORIES[id]()
+/**
+ * The brand pops in, glowing in its color with a highlight sweeping across, and `message` slides in below.
+ * `t` is the time since the start; null draws both at rest.
+ */
+function drawText (ctx: CanvasRenderingContext2D, { brand, color }: Brand, message: string, x: number, y: number, t: number | null): void {
+    const alpha = ctx.globalAlpha
+    /** Progress (0 to 1) of a step starting at `from`. */
+    const step = (from: number, ms: number): number => t === null ? 1 : Math.max(0, Math.min(1, (t - from) / ms))
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    // The dark shadow keeps the text readable on any background.
+    ctx.shadowColor = 'rgba(0,0,0,.6)'
+    ctx.shadowBlur = 12
 
-    const canvas = document.createElement('canvas')
-    canvas.id = 'claude-usage-celebration'
-    Object.assign(canvas.style, {
-        position: 'fixed', left: '0', top: '0', width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: '2000',
-    })
-    document.body.appendChild(canvas)
-    const ctx = canvas.getContext('2d')!
+    ctx.save()
+    ctx.translate(x, y - 28)
+    // Overshoots to about 110% before settling.
+    const p = step(0, 500) - 1
+    const scale = 1 + 2.7 * p ** 3 + 1.7 * p ** 2
+    ctx.scale(scale, scale)
+    ctx.font = `700 52px ${FONT}`
+    ctx.fillStyle = color
+    const text = brandText(brand)
+    ctx.fillText(text, 0, 0)
+    if (t !== null) {
+        const half = ctx.measureText(text).width / 2 + 60
+        const at = -half + step(600, 900) * half * 2
+        const shine = ctx.createLinearGradient(at - 60, 0, at + 60, 20)
+        shine.addColorStop(0, color)
+        shine.addColorStop(0.5, '#fff')
+        shine.addColorStop(1, color)
+        ctx.fillStyle = shine
+        ctx.shadowColor = color
+        ctx.shadowBlur = 30 + 14 * Math.sin(t / 220)
+        ctx.fillText(text, 0, 0)
+    }
+    ctx.restore()
+
+    const slide = step(250, 350)
+    ctx.globalAlpha = alpha * slide
+    ctx.font = `600 24px ${FONT}`
+    ctx.fillStyle = '#fff'
+    ctx.fillText(message, x, y + 24 + 16 * (1 - slide) ** 2)
+}
+
+interface Celebration { effect: EffectId, provider: Brand, message: string }
+
+/** The running celebration, then the ones waiting for it to end. */
+const queue: Celebration[] = []
+
+/**
+ * Full-window `effect` in the provider's color, with its brand and `message` in the middle; pointer events pass through.
+ * Providers that reset together play one after another; one already running or waiting is not repeated.
+ */
+export function celebrate (effect: EffectId, provider: Brand, message: string): void {
+    if (queue.some(c => c.provider === provider && c.message === message)) { return }
+    queue.push({ effect, provider, message })
+    if (queue.length === 1) {
+        play(queue[0])
+    }
+}
+
+function play ({ effect, provider, message }: Celebration): void {
+    const durationMs = 4500
+    const id = effect !== 'random' && effect in FACTORIES ? effect : pick(Object.keys(FACTORIES)) as keyof typeof FACTORIES
+    const fx = FACTORIES[id](provider)
+
+    const overlay = document.createElement('div')
+    overlay.id = 'claude-usage-celebration'
+    Object.assign(overlay.style, { position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '2000' })
+    document.body.appendChild(overlay)
+    const layer = (): CanvasRenderingContext2D => {
+        const canvas = document.createElement('canvas')
+        Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%' })
+        overlay.appendChild(canvas)
+        return canvas.getContext('2d')!
+    }
+    const ctx = layer()
+    // On its own layer: with trails, the glow of past frames would pile up and blur the text.
+    const textCtx = layer()
     let w = 0
     let h = 0
     const resize = (): void => {
         const dpr = window.devicePixelRatio || 1
         w = window.innerWidth
         h = window.innerHeight
-        canvas.width = w * dpr
-        canvas.height = h * dpr
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        for (const c of [ctx, textCtx]) {
+            c.canvas.width = w * dpr
+            c.canvas.height = h * dpr
+            c.setTransform(dpr, 0, 0, dpr, 0, 0)
+        }
     }
     resize()
 
@@ -265,24 +358,20 @@ export function celebrate (effect: EffectId, message: string, durationMs = 4500)
         ctx.globalCompositeOperation = 'source-over'
         const alive = !reduced && w > 0 && h > 0 && fx.frame(ctx, w, h, t < durationMs * 0.65, now)
 
-        // Message: fades in, holds, fades out at the end.
-        ctx.globalCompositeOperation = 'source-over'
-        ctx.globalAlpha = Math.max(0, Math.min(1, t / 300, (durationMs - t) / 600))
-        ctx.font = '600 28px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.shadowColor = 'rgba(0,0,0,.6)'
-        ctx.shadowBlur = 12
-        ctx.fillStyle = '#fff'
-        ctx.fillText(message, w / 2, h * 0.45)
-        ctx.shadowBlur = 0
-        ctx.globalAlpha = 1
+        // Brand and message: fade in, hold, fade out at the end.
+        textCtx.clearRect(0, 0, w, h)
+        textCtx.globalAlpha = Math.max(0, Math.min(1, t / 300, (durationMs - t) / 600))
+        drawText(textCtx, provider, message, w / 2, h * 0.45, reduced ? null : t)
 
         // Keep going until the message is gone and the particles have left (capped, in case some never do).
         if ((t < durationMs || alive) && t < durationMs * 2.5) {
             requestAnimationFrame(frame)
         } else {
-            canvas.remove()
+            overlay.remove()
+            queue.shift()
+            if (queue.length) {
+                play(queue[0])
+            }
         }
     }
     requestAnimationFrame(frame)
