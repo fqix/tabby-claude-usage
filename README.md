@@ -4,6 +4,8 @@ A [Tabby](https://github.com/Eugeny/tabby) plugin that shows your **Claude** (Cl
 
 The status bar shows one provider at a time: click its label (e.g. `✳ Claude ▾`) to pick another provider, click anywhere else for details. The details include a chart of the current 5h session (from the samples taken at each refresh) with the projected pace until the reset, and the banked limit resets you can redeem (`available`, plus how many are `usable now` when that differs; for Claude also when the first one expires). The plugin only shows them: redeem a reset in Claude or Codex itself.
 
+When the current pace hits the 5h limit before its reset, the bar shows the time left next to it, e.g. `⚡1h20m`. This starts once the session is 30 minutes in and 20% used.
+
 ## Install
 
 In Tabby: Settings → Plugins → search for `claude-usage` → Install, then restart Tabby.
@@ -49,7 +51,7 @@ Settings → **AI Usage** (stored under `claudeUsage` in Tabby's `config.yaml`):
 | `align` | `right` | `left` / `right` |
 | `refreshInterval` | `5` | Minutes between refreshes |
 | `warnThreshold` / `criticalThreshold` | `70` / `90` | Yellow / red at this % |
-| `celebrateResets` | `true` | A full-window celebration when a usage limit resets (preview in Settings → AI Usage) |
+| `celebrateResets` | `true` | A full-window celebration, with the provider's name and color, when a usage limit resets (preview in Settings → AI Usage) |
 | `celebrateEffect` | `fireworks` | `fireworks` / `confetti` / `balloons` / `emoji` (emoji rain) / `random` |
 | `celebrateMinPercent` | `50` | A reset counts (celebration and webhooks) only when usage had reached this % |
 | `webhookEnabled` | `false` | Send webhooks for the events below |
@@ -71,14 +73,14 @@ Settings → AI Usage → **Webhook**: turn it on, paste the URL, write the JSON
 
 - **provider**: any / Claude / Codex / Antigravity
 - **limit**: any (including model-specific limits) / Session (5h) / Weekly
-- **event**: *resets*, or *reaches* a percentage you choose
+- **event**: *resets*, *reaches* a percentage you choose, or *is on pace to hit the limit* before the reset (session limit only, once per session)
 
 Several rules crossed by one window at once count as one event (the highest threshold). Each event is POSTed once, even with several Tabby windows open. **Send test** (and **Test** on each rule) posts a sample event.
 
 ### JSON template
 
 The request body is your template, filled for each event. Placeholders:
-`{{text}}` `{{type}}` `{{provider}}` `{{provider_name}}` `{{window}}` `{{kind}}` `{{label}}` `{{percent}}` `{{previous_percent}}` `{{threshold}}` `{{resets_at}}` `{{sent_at}}`.
+`{{text}}` `{{type}}` `{{provider}}` `{{provider_name}}` `{{window}}` `{{kind}}` `{{label}}` `{{percent}}` `{{previous_percent}}` `{{threshold}}` `{{limit_at}}` `{{resets_at}}` `{{sent_at}}`.
 
 A placeholder that is a whole string value becomes the raw JSON value (number, string or null); inside other text it is inserted as text. The default template:
 

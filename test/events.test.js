@@ -70,3 +70,30 @@ test('claimEvents: each event is claimed once across windows', () => {
     }
 })
 
+test('events: pace rule reports the session window only while it is on pace to hit the limit', () => {
+    const at = Date.parse('2026-10-24T04:00:00Z')
+    const prev = [session(40, '2026-10-24T05:00:00Z'), weekly(40, '2026-10-27T00:00:00Z')]
+    const next = [session(50, '2026-10-24T05:00:00Z'), weekly(50, '2026-10-27T00:00:00Z')]
+    const pace = [rule({ event: 'pace' })]
+    const events = detectEvents(claude, prev, next, kindOf, pace, 50, at)
+    assert.deepEqual(events.map(e => [e.type, e.window.title, e.threshold, e.limitAt?.getTime()]), [['pace', 'Session (5h)', null, at]])
+    assert.equal(detectEvents(claude, prev, next, kindOf, pace, 50, null).length, 0)
+    assert.equal(detectEvents(claude, prev, next, kindOf, [rule({ event: 'pace', provider: 'codex' })], 50, at).length, 0)
+    assert.equal(detectEvents(claude, prev, next, kindOf, [rule({ threshold: 99 })], 50, at).length, 0)
+})
+
+test('claimEvents: a pace event is claimed once per window, even when the reset time shifts slightly', t => {
+    const store = new Map()
+    globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+    t.after(() => { delete globalThis.localStorage })
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-24T02:00:00Z') })
+    const claim = resetsAt => claimEvents(detectEvents(claude, [session(40, resetsAt)], [session(50, resetsAt)], kindOf,
+        [rule({ event: 'pace' })], 50, Date.parse(resetsAt) - 1000)).length
+    assert.equal(claim('2026-10-24T05:00:00Z'), 1)
+    assert.equal(claim('2026-10-24T04:59:58Z'), 0)
+    assert.equal(claim('2026-10-24T05:00:01Z'), 0)
+    // Another login under the same provider id has its own window.
+    assert.equal(claim('2026-10-24T06:30:00Z'), 1)
+    t.mock.timers.setTime(Date.parse('2026-10-24T07:00:00Z'))
+    assert.equal(claim('2026-10-24T10:00:00Z'), 1)
+})

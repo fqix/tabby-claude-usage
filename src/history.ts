@@ -74,3 +74,17 @@ export function project (series: SessionSeries): Projection | null {
     const hitsLimitAt = pct >= 100 ? t : atReset >= 100 ? t + (100 - pct) / rate : null
     return { atReset, hitsLimitAt }
 }
+
+// The average pace says little right after the window opens or while little is used.
+const PACE_MIN_ELAPSED_MS = 30 * 60 * 1000
+const PACE_MIN_PERCENT = 20
+
+/** When the session limit will be hit at the current pace; null when the reset comes first or it is too early to tell. */
+export function limitHitAt (samples: Sample[], session: UsageWindow, now = Date.now()): number | null {
+    // sessionSeries() assumes a 5h window; Codex plans can have another length.
+    const series = session.label === '5h' ? sessionSeries(samples, session) : null
+    if (!series || now >= series.end) { return null }
+    const [t, pct] = series.points[series.points.length - 1]
+    if (t - series.start < PACE_MIN_ELAPSED_MS || pct < PACE_MIN_PERCENT || pct >= 100) { return null }
+    return project(series)?.hitsLimitAt ?? null
+}

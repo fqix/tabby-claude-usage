@@ -5,7 +5,7 @@ import * as path from 'path'
 import { celebrate } from './celebrate'
 import { sessionChartSvg } from './chart'
 import { ClaudeUsageConfig, DEFAULT_CONFIG, FORMAT_KEYS } from './config'
-import { clearSamples, loadSamples, project, recordSample, sessionSeries } from './history'
+import { clearSamples, limitHitAt, loadSamples, project, recordSample, sessionSeries } from './history'
 import { claimEvents, detectEvents, detectResets, loadSnapshot, saveSnapshot, WindowKind, WindowSnapshot } from './events'
 import { ProviderState, stateFor } from './providerState'
 import { providersFor, ProviderId, ProviderUsage, UsageError, UsageProvider, UsageWindow } from './providers'
@@ -37,6 +37,7 @@ app-root:has(> #claude-usage-bar:not([hidden])) > .window { height: auto !import
 #claude-usage-bar .cu-meter { width: 40px; height: 5px; border-radius: 3px; background: rgba(128,128,128,.25); overflow: hidden; }
 #claude-usage-bar .cu-meter > i { display: block; height: 100%; border-radius: 3px; }
 #claude-usage-bar .cu-reset { opacity: .55; }
+#claude-usage-bar .cu-pace { color: #e5534b; }
 #claude-usage-bar .cu-muted { opacity: .5; }
 #claude-usage-bar .cu-err { color: #e5534b; }
 #claude-usage-bar .cu-status { cursor: pointer; border-radius: 3px; padding: 0 3px; margin: 0 -3px; }
@@ -351,12 +352,12 @@ export class ClaudeUsageBar {
 
         const resets = detectResets(prev, u.windows, minPercent)
         if (cfg.celebrateResets && resets.length) {
-            celebrate(cfg.celebrateEffect, `🎉 ${p.name} ${resets.map(w => w.title).join(', ')} reset`)
+            celebrate(cfg.celebrateEffect, p, `🎉 ${resets.map(w => w.title).join(', ')} reset`)
         }
 
         if (!cfg.webhookEnabled || !cfg.webhookUrl.trim()) { return }
         const kindOf = (w: UsageWindow): WindowKind => w === u.session ? 'session' : w === u.weekly ? 'weekly' : 'model'
-        const events = detectEvents(p, prev, u.windows, kindOf, cfg.webhookRules ?? [], minPercent)
+        const events = detectEvents(p, prev, u.windows, kindOf, cfg.webhookRules ?? [], minPercent, u.session && limitHitAt(loadSamples(p.id), u.session))
         const toSend = claimEvents(events)
         if (toSend.length) {
             void (async () => {
@@ -398,16 +399,20 @@ export class ClaudeUsageBar {
         return '#57ab5a'
     }
 
-    private renderItems (u: ProviderUsage, cfg: ClaudeUsageConfig): string[] {
-        const item = (w: UsageWindow | null): string => w
+    private renderItems (p: UsageProvider, u: ProviderUsage, cfg: ClaudeUsageConfig): string[] {
+        const item = (w: UsageWindow | null, extra = ''): string => w
             ? `<span class="cu-item"><span class="cu-label">${esc(w.label)}</span>` +
               (cfg.showMeters ? `<span class="cu-meter"><i style="width:${pct(w)}%;background:${this.color(pct(w))}"></i></span>` : '') +
               `<span${cfg.showMeters ? '' : ` style="color:${this.color(pct(w))}"`}>${pct(w)}%</span>` +
               (cfg.showResetTime && w.resetsAt ? `<span class="cu-reset">↻${resetIn(w)}</span>` : '') +
-              '</span>'
+              extra + '</span>'
             : ''
         const parts: string[] = []
-        if (cfg.showSession) { parts.push(item(u.session)) }
+        if (cfg.showSession) {
+            const hit = u.session && limitHitAt(loadSamples(p.id), u.session)
+            const pace = hit ? `<span class="cu-pace" title="At this pace the limit is hit before the reset">⚡${fmtDuration(hit - Date.now())}</span>` : ''
+            parts.push(item(u.session, pace))
+        }
         if (cfg.showWeekly) { parts.push(item(u.weekly)) }
         const model = modelWindow(u)
         if (cfg.showModelWeekly && model) { parts.push(item(model)) }
@@ -479,7 +484,7 @@ export class ClaudeUsageBar {
                 main.push(`<span class="cu-brand" style="color:${p.color}">${esc(p.brand)}</span>`)
             }
             if (st.usage) {
-                main.push(...this.renderItems(st.usage, cfg))
+                main.push(...this.renderItems(p, st.usage, cfg))
             } else if (!st.error) {
                 main.push('<span class="cu-muted">loading…</span>')
             }

@@ -74,7 +74,7 @@ const SECTIONS: Section[] = [
         needsEnabled: true,
         fields: ([
             ['showBrand', 'Provider label', '"✳ Claude" / "◎ Codex"; always shown when it is needed to switch providers'],
-            ['showSession', 'Session (5h) limit', ''],
+            ['showSession', 'Session (5h) limit', 'With ⚡ and the time left when the current pace hits the limit before the reset'],
             ['showWeekly', 'Weekly limit', 'All models'],
             ['showModelWeekly', 'Model-specific limit', 'The tightest one, e.g. Sonnet / Opus / Codex Spark'],
             ['showExtraUsage', 'Extra usage / credits', 'Claude extra usage spend, Codex credits balance'],
@@ -126,7 +126,7 @@ const SECTIONS: Section[] = [
     },
     {
         title: 'Webhook',
-        description: 'POST a message when a limit resets or crosses a threshold. Sent once even with several Tabby windows open.',
+        description: 'POST a message when a limit resets, crosses a threshold or is about to be hit. Sent once even with several Tabby windows open.',
         needsEnabled: true,
         fields: [
             { key: 'webhookEnabled', type: 'toggle', title: 'Send webhooks' },
@@ -214,12 +214,14 @@ const SECTIONS: Section[] = [
                 <select class="form-control" [(ngModel)]="r.provider" (ngModelChange)="save()">
                     <option *ngFor="let o of ruleProviders" [value]="o[0]">{{ o[1] }}</option>
                 </select>
-                <select class="form-control" [(ngModel)]="r.window" (ngModelChange)="save()">
+                <select *ngIf="r.event !== 'pace'" class="form-control" [(ngModel)]="r.window" (ngModelChange)="save()">
                     <option *ngFor="let o of ruleWindows" [value]="o[0]">{{ o[1] }}</option>
                 </select>
+                <span *ngIf="r.event === 'pace'">Session (5h)</span>
                 <select class="form-control" [(ngModel)]="r.event" (ngModelChange)="save()">
                     <option value="reset">resets</option>
                     <option value="threshold">reaches</option>
+                    <option value="pace">is on pace to hit the limit</option>
                 </select>
                 <input *ngIf="r.event === 'threshold'" class="form-control pct" type="number" min="1" max="100" [(ngModel)]="r.threshold" (ngModelChange)="save()">
                 <span *ngIf="r.event === 'threshold'">%</span>
@@ -351,7 +353,8 @@ export class ClaudeUsageSettingsTabComponent {
 
     action (id: 'previewCelebration' | 'testWebhook'): void {
         if (id === 'previewCelebration') {
-            celebrate(this.cfg.celebrateEffect, '🎉 Session (5h) reset')
+            const providers = providersFor(this.cfg.claudeAccounts)
+            celebrate(this.cfg.celebrateEffect, providers.find(p => p.id === this.cfg.barProvider) ?? providers[0], '🎉 Session (5h) reset')
         } else {
             void this.testWebhook()
         }
@@ -364,16 +367,19 @@ export class ClaudeUsageSettingsTabComponent {
         const providers = providersFor(cfg.claudeAccounts)
         const provider = providers.find(p => p.id === r.provider)?.id ?? 'claude'
         const windows = { any: ['Session (5h)', '5h'], session: ['Session (5h)', '5h'], weekly: ['Weekly (all models)', '7d'], model: ['Weekly (Sonnet)', 'Sonnet'] }
-        const [title, label] = windows[r.window] ?? windows.any
-        const threshold = Number(r.threshold) || 90
+        // A pace event is always about the session window.
+        const window = r.event === 'pace' ? 'session' : r.window
+        const [title, label] = windows[window] ?? windows.any
+        const threshold = r.event === 'pace' ? 60 : Number(r.threshold) || 90
         const sample: UsageEvent = {
             type: r.event,
             provider,
             providerName: providers.find(p => p.id === provider)!.name,
             window: { title, label, percent: r.event === 'reset' ? 0 : threshold, resetsAt: new Date(Date.now() + 2 * 3600 * 1000) },
-            kind: r.window === 'any' ? 'session' : r.window,
+            kind: window === 'any' ? 'session' : window,
             previousPercent: r.event === 'reset' ? Math.max(threshold, 80) : Math.max(threshold - 5, 0),
-            threshold: r.event === 'reset' ? null : threshold,
+            threshold: r.event === 'threshold' ? threshold : null,
+            limitAt: r.event === 'pace' ? new Date(Date.now() + 3600 * 1000) : undefined,
         }
         this.busy = true
         this.webhookFailed = false
