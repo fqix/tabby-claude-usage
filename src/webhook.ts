@@ -15,7 +15,7 @@ export const DEFAULT_TEMPLATE = `{
 
 export const TEMPLATE_KEYS: [key: string, description: string][] = [
     ['text', 'Message, e.g. ⚠️ Claude Session (5h) at 92% (≥ 90%)'],
-    ['type', 'reset / threshold'],
+    ['type', 'reset / threshold / pace'],
     ['provider', 'claude / codex / agy'],
     ['provider_name', 'Claude / Codex / Antigravity'],
     ['window', 'Limit name, e.g. Session (5h)'],
@@ -23,7 +23,8 @@ export const TEMPLATE_KEYS: [key: string, description: string][] = [
     ['label', 'Short name, e.g. 5h / 7d / Sonnet'],
     ['percent', 'Usage now (number)'],
     ['previous_percent', 'Usage before (number)'],
-    ['threshold', 'Threshold crossed (number; null for a reset)'],
+    ['threshold', 'Threshold crossed (number; null for other events)'],
+    ['limit_at', 'When the limit will be hit at this pace, ISO 8601 (null for other events)'],
     ['resets_at', 'Reset time, ISO 8601 (null if unknown)'],
     ['sent_at', 'Send time, ISO 8601'],
 ]
@@ -40,6 +41,7 @@ function templateValues (e: UsageEvent): Record<string, string | number | null> 
         percent: Math.round(e.window.percent),
         previous_percent: Math.round(e.previousPercent),
         threshold: e.threshold,
+        limit_at: e.limitAt?.toISOString() ?? null,
         resets_at: e.window.resetsAt?.toISOString() ?? null,
         sent_at: new Date().toISOString(),
     }
@@ -69,7 +71,8 @@ export function eventMessage (e: UsageEvent): string {
         return `🎉 ${name} reset (was ${Math.round(e.previousPercent)}%)`
     }
     const resets = e.window.resetsAt ? `, resets ${e.window.resetsAt.toLocaleString()}` : ''
-    return `⚠️ ${name} at ${Math.round(e.window.percent)}% (≥ ${e.threshold}%)${resets}`
+    const why = e.limitAt ? `, on pace to hit the limit around ${e.limitAt.toLocaleString()}` : ` (≥ ${e.threshold}%)`
+    return `⚠️ ${name} at ${Math.round(e.window.percent)}%${why}${resets}`
 }
 
 /** One request body per event; an empty template falls back to the default. */

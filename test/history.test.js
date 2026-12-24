@@ -1,7 +1,7 @@
 // Run with `npm test` (builds first, then tests the compiled modules).
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { sessionSeries, project, recordSample, loadSamples, SESSION_MS } = require('../dist/history')
+const { sessionSeries, project, limitHitAt, recordSample, loadSamples, SESSION_MS } = require('../dist/history')
 const { sessionChartSvg } = require('../dist/chart')
 
 const H = 3600 * 1000
@@ -24,6 +24,19 @@ test('project: pace below and above the limit', () => {
     assert.equal(Math.round(fast.atReset), 250)
     assert.equal(fast.hitsLimitAt, start + 2 * H)
     assert.equal(project({ start, end, points: [[start, 0]] }), null)
+})
+
+test('limitHitAt: only when the limit comes before the reset, and not while it is too early to tell', () => {
+    const at = (elapsed, percent, over = {}, now = start + elapsed) =>
+        limitHitAt([[start + elapsed, percent]], { ...session, percent, ...over }, now)
+    assert.equal(at(H, 50), start + 2 * H)
+    assert.equal(at(2 * H, 30), null) // ~75% at the reset
+    assert.equal(at(H / 4, 50), null) // the window just opened
+    assert.equal(at(H / 2, 19), null) // little used
+    assert.equal(at(H, 100), null) // already there
+    assert.equal(at(H, 50, {}, end), null) // the window is over
+    assert.equal(at(H, 50, { resetsAt: null }), null)
+    assert.equal(at(H, 50, { label: '7d' }), null) // the pace assumes a 5h window
 })
 
 test('recordSample: keeps 24h of samples per provider', () => {

@@ -14,6 +14,14 @@ test('webhook: messages for thresholds and resets', () => {
     assert.equal(eventMessage(event({ type: 'reset', threshold: null, previousPercent: 82 })), '🎉 Claude Session (5h) reset (was 82%)')
 })
 
+test('webhook: pace event message and limit_at', () => {
+    const limitAt = new Date('2026-10-24T04:00:00Z')
+    const e = event({ type: 'pace', threshold: null, limitAt })
+    assert.equal(eventMessage(e), `⚠️ Claude Session (5h) at 92%, on pace to hit the limit around ${limitAt.toLocaleString()}`)
+    assert.deepEqual(renderTemplate('{"at":"{{limit_at}}","type":"{{type}}"}', e), { at: '2026-10-24T04:00:00.000Z', type: 'pace' })
+    assert.deepEqual(renderTemplate('{"at":"{{limit_at}}"}', event()), { at: null })
+})
+
 function serve (status, reply) {
     return new Promise(resolve => {
         const received = []
