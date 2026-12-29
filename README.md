@@ -52,7 +52,7 @@ Settings → **AI Usage** (stored under `claudeUsage` in Tabby's `config.yaml`):
 | `refreshInterval` | `5` | Minutes between refreshes |
 | `warnThreshold` / `criticalThreshold` | `70` / `90` | Yellow / red at this % |
 | `celebrateResets` | `true` | A full-window celebration, with the provider's name and color, when a usage limit resets (preview in Settings → AI Usage) |
-| `celebrateEffect` | `fireworks` | `fireworks` / `confetti` / `balloons` / `emoji` (emoji rain) / `random` |
+| `celebrateEffect` | `fireworks` | `fireworks` / `confetti` / `balloons` / `emoji` (emoji rain) / `ripple` (water ripples bending the window) / `marquee` (lights around the window's edge) / `random` |
 | `celebrateMinPercent` | `50` | A reset counts (celebration and webhooks) only when usage had reached this % |
 | `webhookEnabled` | `false` | Send webhooks for the events below |
 | `webhookUrl` | `''` | Webhook URL (stored in plain text) |

@@ -4,13 +4,15 @@
 
 import { UsageProvider } from './providers/types'
 
-export type EffectId = 'fireworks' | 'confetti' | 'balloons' | 'emoji' | 'random'
+export type EffectId = 'fireworks' | 'confetti' | 'balloons' | 'emoji' | 'ripple' | 'marquee' | 'random'
 
 export const EFFECTS: [EffectId, string][] = [
     ['fireworks', 'Fireworks'],
     ['confetti', 'Confetti'],
     ['balloons', 'Balloons'],
     ['emoji', 'Emoji rain'],
+    ['ripple', 'Water ripples'],
+    ['marquee', 'Marquee lights'],
     ['random', 'Random'],
 ]
 
@@ -19,6 +21,8 @@ interface Effect {
     trails?: boolean
     /** Advance and draw one frame; spawn new particles only while `emitting`. Returns whether any particle is left. */
     frame (ctx: CanvasRenderingContext2D, w: number, h: number, emitting: boolean, now: number): boolean
+    /** Undo whatever was changed outside the canvas. */
+    end? (): void
 }
 
 const rand = (min: number, max: number): number => min + Math.random() * (max - min)
@@ -237,11 +241,196 @@ function emojiEffect ({ brand, color }: Brand): Effect {
     }
 }
 
+/** A drop's waves at `r`, from its center (0) to the front of the outermost one (1): up or down (1 to -1), and how strong. */
+const rippleWave = (r: number): [number, number] => [Math.sin(r * Math.PI * 2 * 4), r * Math.sqrt(1 - r) * 2]
+
+/** A square image as a data URL; `pixel` gives the RGBA (0 to 255) at x and y, from -1 to 1. */
+function pixelImage (size: number, pixel: (x: number, y: number) => number[]): string {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const ctx = canvas.getContext('2d')!
+    const image = ctx.createImageData(size, size)
+    for (let i = 0; i < size * size; i++) {
+        image.data.set(pixel((i % size + 0.5) / size * 2 - 1, (Math.floor(i / size) + 0.5) / size * 2 - 1), i * 4)
+    }
+    ctx.putImageData(image, 0, 0)
+    return canvas.toDataURL()
+}
+
+/**
+ * A drop for feDisplacementMap: red and green push pixels along x and y, away from the center or towards it.
+ * The strength is in the opacity, so that drops can overlap.
+ */
+const dropImage = (): string => pixelImage(256, (x, y) => {
+    const r = Math.hypot(x, y)
+    if (r >= 1) { return [128, 128, 128, 0] }
+    const [push, strength] = rippleWave(r)
+    return [128 + 127 * push * x / r, 128 + 127 * push * y / r, 128, 255 * strength]
+})
+
+/** Laid over the drops, it calms the waves near the window's edges, where they would pull in what is outside. */
+const calmEdges = (): string => pixelImage(128, (x, y) =>
+    [128, 128, 128, 255 * Math.max(0, 1 - (1 - 1 / 128 - Math.max(Math.abs(x), Math.abs(y))) * 16)])
+
+/** Drops falling on the window: their ripples bend everything in it like the surface of water, with a faint sheen on the waves. */
+function rippleEffect ({ color }: Brand): Effect {
+    interface Drop { x: number, y: number, start: number, slot: number }
+    const LIFE_MS = 2400
+    const DROP_MS = 800
+    /** Drops rippling at the same time. */
+    const SLOTS = 3
+    /** How far (px) a wave pushes at most. */
+    const PUSH = 14
+    const FILTER_ID = 'claude-usage-ripple'
+    const drops: Drop[] = []
+    let count = 0
+    let next = 0
+    let svg: SVGSVGElement | null = null
+    const root = document.querySelector<HTMLElement>('app-root')
+
+    const install = (): SVGSVGElement => {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+        Object.assign(el.style, { position: 'fixed', width: '0', height: '0' })
+        const drop = dropImage()
+        // The drops are merged into one map that bends the window once: a pass for each would cost frames.
+        // Mid gray pushes nothing.
+        const slots = Array.from({ length: SLOTS }, (_, i) => i)
+        el.innerHTML = `<filter id="${FILTER_ID}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+            '<feFlood flood-color="rgb(128,128,128)" result="still"/>' +
+            `<feImage href="${calmEdges()}" preserveAspectRatio="none" result="edges"/>` +
+            slots.map(i => `<feImage class="drop" href="${drop}" preserveAspectRatio="none"/>` +
+                `<feComponentTransfer result="drop${i}"><feFuncA type="linear" slope="0"/></feComponentTransfer>`).join('') +
+            `<feMerge result="map">${['still', ...slots.map(i => `drop${i}`), 'edges'].map(n => `<feMergeNode in="${n}"/>`).join('')}</feMerge>` +
+            `<feDisplacementMap in="SourceGraphic" in2="map" scale="${PUSH * 2}" xChannelSelector="R" yChannelSelector="G"/></filter>`
+        document.body.appendChild(el)
+        if (root) {
+            root.style.filter = `url(#${FILTER_ID})`
+        }
+        return el
+    }
+    const setAttributes = (el: Element, attributes: Record<string, number>): void => {
+        for (const [name, value] of Object.entries(attributes)) {
+            el.setAttribute(name, String(value))
+        }
+    }
+
+    return {
+        frame (ctx, w, h, emitting, now) {
+            svg ??= install()
+            setAttributes(svg.querySelector('filter')!, { x: 0, y: 0, width: w, height: h })
+            const images = svg.querySelectorAll('.drop')
+            const strengths = svg.querySelectorAll('feFuncA')
+            if (emitting && now >= next) {
+                // The first one lands in the middle, behind the message.
+                const [x, y] = count ? [rand(0.15, 0.85), rand(0.15, 0.85)] : [0.5, 0.45]
+                drops.push({ x: x * w, y: y * h, start: now, slot: count++ % SLOTS })
+                next = now + DROP_MS
+            }
+            for (let i = drops.length - 1; i >= 0; i--) {
+                const { x, y, start, slot } = drops[i]
+                const p = (now - start) / LIFE_MS
+                if (p >= 1) {
+                    drops.splice(i, 1)
+                    strengths[slot].setAttribute('slope', '0')
+                    continue
+                }
+                const radius = Math.max(1, Math.max(w, h) * 0.6 * (1 - (1 - p) ** 2))
+                const strength = (1 - p) ** 1.3
+                setAttributes(images[slot], { x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 })
+                // Small ripples have short waves: pushing those as far would tear the text apart.
+                setAttributes(strengths[slot], { slope: strength * Math.min(1, radius / 28 / PUSH) })
+
+                const sheen = ctx.createRadialGradient(x, y, 0, x, y, radius)
+                for (let k = 0; k <= 64; k++) {
+                    const [wave, height] = rippleWave(k / 64)
+                    const alpha = Math.round(Math.abs(wave) * height * 70).toString(16).padStart(2, '0')
+                    sheen.addColorStop(k / 64, `${wave > 0 ? '#ffffff' : color}${alpha}`)
+                }
+                ctx.globalAlpha = strength
+                ctx.fillStyle = sheen
+                ctx.beginPath()
+                ctx.arc(x, y, radius, 0, Math.PI * 2)
+                ctx.fill()
+            }
+            ctx.globalAlpha = 1
+            return drops.length > 0
+        },
+        end () {
+            svg?.remove()
+            if (root) {
+                root.style.filter = ''
+            }
+        },
+    }
+}
+
+/** Glowing lights chasing each other clockwise around the window's edge. */
+function marqueeEffect ({ color }: Brand): Effect {
+    const LIGHTS = 4
+    const LAP_MS = 2600
+    const FADE_MS = 1000
+    /** Tail length, as a fraction of a lap, and the distance (px) between the overlapping soft dots it is drawn with. */
+    const TAIL = 0.2
+    const DOT_GAP = 5
+    let start: number | null = null
+    let stop: number | null = null
+    return {
+        frame (ctx, w, h, emitting, now) {
+            start ??= now
+            if (!emitting) {
+                stop ??= now
+            }
+            const strength = Math.min(1, (now - start) / 300) * (stop === null ? 1 : 1 - (now - stop) / FADE_MS)
+            if (strength <= 0) { return stop === null }
+            const lapLength = 2 * (w + h)
+            /** The point at `lap` (0 to 1) along the edge, clockwise from the top left corner. */
+            const at = (lap: number): [number, number] => {
+                const d = ((lap % 1) + 1) % 1 * lapLength
+                if (d < w) { return [d, 0] }
+                if (d < w + h) { return [w, d - w] }
+                if (d < 2 * w + h) { return [2 * w + h - d, h] }
+                return [0, lapLength - d]
+            }
+            const soft = (inner: string): CanvasGradient => {
+                const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
+                g.addColorStop(0, inner)
+                g.addColorStop(1, `${inner}00`)
+                return g
+            }
+            const glow = soft(color)
+            const white = soft('#ffffff')
+            const dot = ([x, y]: [number, number], r: number, alpha: number, fill: CanvasGradient): void => {
+                ctx.save()
+                ctx.translate(x, y)
+                ctx.scale(r, r)
+                ctx.globalAlpha = strength * alpha
+                ctx.fillStyle = fill
+                ctx.fillRect(-1, -1, 2, 2)
+                ctx.restore()
+            }
+            const dots = Math.ceil(TAIL * lapLength / DOT_GAP)
+            ctx.globalCompositeOperation = 'lighter'
+            for (let i = 0; i < LIGHTS; i++) {
+                const head = (now - start) / LAP_MS + i / LIGHTS
+                for (let k = 0; k < dots; k++) {
+                    const fade = 1 - k / dots
+                    dot(at(head - TAIL * k / dots), 8 + 10 * fade, 0.35 * fade ** 1.5, glow)
+                }
+                dot(at(head), 28, 0.6, glow)
+                dot(at(head), 10, 1, white)
+            }
+            return true
+        },
+    }
+}
+
 const FACTORIES: Record<Exclude<EffectId, 'random'>, (brand: Brand) => Effect> = {
     fireworks: fireworksEffect,
     confetti: confettiEffect,
     balloons: balloonsEffect,
     emoji: emojiEffect,
+    ripple: rippleEffect,
+    marquee: marqueeEffect,
 }
 
 /**
@@ -367,6 +556,7 @@ function play ({ effect, provider, message }: Celebration): void {
         if ((t < durationMs || alive) && t < durationMs * 2.5) {
             requestAnimationFrame(frame)
         } else {
+            fx.end?.()
             overlay.remove()
             queue.shift()
             if (queue.length) {
